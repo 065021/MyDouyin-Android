@@ -36,7 +36,6 @@ import coil3.compose.AsyncImage
 import dev.margbug.mydouyin.core.CoreManager
 import dev.margbug.mydouyin.data.CoreRepository
 import dev.margbug.mydouyin.data.model.BiliLiveRoom
-import dev.margbug.mydouyin.data.model.BiliPartition
 import dev.margbug.mydouyin.data.model.BiliVideo
 import dev.margbug.mydouyin.player.MediaTrackMeta
 import dev.margbug.mydouyin.ui.components.ExoVideoPlayer
@@ -44,22 +43,18 @@ import dev.margbug.mydouyin.ui.components.formatCount
 import dev.margbug.mydouyin.ui.components.formatDuration
 import dev.margbug.mydouyin.ui.cupertino.CupertinoGlassSurface
 import dev.margbug.mydouyin.ui.cupertino.LiquidGlassSegmentedControl
-import dev.margbug.mydouyin.ui.cupertino.LiquidGlassSurface
+import dev.margbug.mydouyin.ui.cupertino.SoftLightSurface
 import dev.margbug.mydouyin.ui.cupertino.cupertinoPressScale
+import dev.margbug.mydouyin.ui.state.BiliSessionState
+import dev.margbug.mydouyin.ui.state.BiliSubTab
 import dev.margbug.mydouyin.ui.theme.LocalCupertinoColors
 import kotlinx.coroutines.launch
-
-private enum class BiliSubTab(val label: String) {
-    RECOMMEND("推荐"),
-    REGION("分区"),
-    POPULAR("热门"),
-    RANK("排行"),
-    LIVE("直播")
-}
 
 @Composable
 fun BiliScreen(
     repo: CoreRepository,
+    state: BiliSessionState,
+    refreshSignal: Int = 0,
     showSubTabs: Boolean = true,
     onFullScreenOverlayChange: (Boolean) -> Unit = {},
     onOpenVideo: (bvid: String, cid: Long) -> Unit,
@@ -67,79 +62,85 @@ fun BiliScreen(
 ) {
     val c = LocalCupertinoColors.current
     val scope = rememberCoroutineScope()
-    var activeTab by remember { mutableStateOf(BiliSubTab.RECOMMEND) }
-    var homePartitions by remember { mutableStateOf<List<BiliPartition>>(emptyList()) }
-    var rankPartitions by remember { mutableStateOf<List<BiliPartition>>(emptyList()) }
-    var selectedRegionTid by remember { mutableIntStateOf(1005) }
-    var selectedRankRid by remember { mutableIntStateOf(0) }
 
-    var videos by remember { mutableStateOf<List<BiliVideo>>(emptyList()) }
-    var liveRooms by remember { mutableStateOf<List<BiliLiveRoom>>(emptyList()) }
-    var activeLiveRoom by remember { mutableStateOf<BiliLiveRoom?>(null) }
-    var loading by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var page by remember { mutableIntStateOf(1) }
+    fun currentQueryKey() = "${state.activeTab}_${state.selectedRegionTid}_${state.selectedRankRid}"
 
     fun loadData(reset: Boolean) {
         scope.launch {
-            loading = true
-            error = null
-            val nextPage = if (reset) 1 else page + 1
+            state.loading = true
+            state.error = null
+            val nextPage = if (reset) 1 else state.page + 1
             runCatching {
-                if (homePartitions.isEmpty()) {
+                if (state.homePartitions.isEmpty()) {
                     val parts = repo.biliPartitions()
-                    homePartitions = parts.home.filter { it.id != 0 }
-                    rankPartitions = parts.rank
-                    if (homePartitions.isNotEmpty() && selectedRegionTid == 1005) {
-                        selectedRegionTid = homePartitions.first().id
+                    state.homePartitions = parts.home.filter { it.id != 0 }
+                    state.rankPartitions = parts.rank
+                    if (state.homePartitions.isNotEmpty() && state.selectedRegionTid == 1005) {
+                        state.selectedRegionTid = state.homePartitions.first().id
                     }
                 }
-                when (activeTab) {
+                when (state.activeTab) {
                     BiliSubTab.RECOMMEND -> {
                         val list = repo.biliRecommend(nextPage)
-                        videos = if (reset) list else videos + list
+                        state.videos = if (reset) list else state.videos + list
                     }
                     BiliSubTab.REGION -> {
-                        val res = repo.biliRegion(selectedRegionTid, nextPage)
-                        videos = if (reset) res.items else videos + res.items
+                        val res = repo.biliRegion(state.selectedRegionTid, nextPage)
+                        state.videos = if (reset) res.items else state.videos + res.items
                     }
                     BiliSubTab.POPULAR -> {
                         val res = repo.biliPopular(nextPage)
-                        videos = if (reset) res.items else videos + res.items
+                        state.videos = if (reset) res.items else state.videos + res.items
                     }
                     BiliSubTab.RANK -> {
-                        videos = repo.biliRanking(selectedRankRid)
+                        state.videos = repo.biliRanking(state.selectedRankRid)
                     }
                     BiliSubTab.LIVE -> {
                         val res = repo.biliLiveRecommend(nextPage)
-                        liveRooms = if (reset) res.items else liveRooms + res.items
+                        state.liveRooms = if (reset) res.items else state.liveRooms + res.items
                     }
                 }
-                page = nextPage
-            }.onFailure { error = it.message }
-            loading = false
+                state.page = nextPage
+                state.loadedKey = currentQueryKey()
+                if (reset) {
+                    if (state.activeTab == BiliSubTab.LIVE) state.liveGridState.scrollToItem(0)
+                    else state.gridState.scrollToItem(0)
+                }
+            }.onFailure { state.error = it.message }
+            state.loading = false
         }
     }
 
-    LaunchedEffect(activeTab, selectedRegionTid, selectedRankRid) {
-        videos = emptyList()
-        liveRooms = emptyList()
-        loadData(reset = true)
+    LaunchedEffect(state.activeTab, state.selectedRegionTid, state.selectedRankRid) {
+        if (state.loadedKey != currentQueryKey()) {
+            state.videos = emptyList()
+            state.liveRooms = emptyList()
+            loadData(reset = true)
+        }
     }
 
-    LaunchedEffect(activeLiveRoom) {
-        onFullScreenOverlayChange(activeLiveRoom != null)
+    LaunchedEffect(refreshSignal) {
+        if (refreshSignal > state.lastRefreshSignal) {
+            state.lastRefreshSignal = refreshSignal
+            state.videos = emptyList()
+            state.liveRooms = emptyList()
+            loadData(reset = true)
+        }
+    }
+
+    LaunchedEffect(state.activeLiveRoom) {
+        onFullScreenOverlayChange(state.activeLiveRoom != null)
     }
 
     DisposableEffect(Unit) {
         onDispose { onFullScreenOverlayChange(false) }
     }
 
-    activeLiveRoom?.let { room ->
+    state.activeLiveRoom?.let { room ->
         BiliLiveOverlay(
             repo = repo,
             room = room,
-            onClose = { activeLiveRoom = null }
+            onClose = { state.activeLiveRoom = null }
         )
         return
     }
@@ -155,38 +156,38 @@ fun BiliScreen(
 
     Box(modifier = modifier.fillMaxSize().background(c.background)) {
         Column(modifier = Modifier.fillMaxSize().padding(top = contentTopPad)) {
-            if (activeTab == BiliSubTab.REGION && homePartitions.isNotEmpty()) {
+            if (state.activeTab == BiliSubTab.REGION && state.homePartitions.isNotEmpty()) {
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
                 ) {
-                    items(homePartitions, key = { it.id }) { p ->
-                        val sel = p.id == selectedRegionTid
+                    items(state.homePartitions, key = { it.id }) { p ->
+                        val sel = p.id == state.selectedRegionTid
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(if (sel) c.accent else c.cardBackground)
                                 .border(0.5.dp, c.glassBorder, RoundedCornerShape(14.dp))
-                                .clickable { selectedRegionTid = p.id }
+                                .clickable { state.selectedRegionTid = p.id }
                                 .padding(horizontal = 12.dp, vertical = 6.dp)
                         ) {
                             Text(p.name, color = if (sel) Color.White else c.label, style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }
-            } else if (activeTab == BiliSubTab.RANK && rankPartitions.isNotEmpty()) {
+            } else if (state.activeTab == BiliSubTab.RANK && state.rankPartitions.isNotEmpty()) {
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
                 ) {
-                    items(rankPartitions, key = { it.id }) { p ->
-                        val sel = p.id == selectedRankRid
+                    items(state.rankPartitions, key = { it.id }) { p ->
+                        val sel = p.id == state.selectedRankRid
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(if (sel) c.accent else c.cardBackground)
                                 .border(0.5.dp, c.glassBorder, RoundedCornerShape(14.dp))
-                                .clickable { selectedRankRid = p.id }
+                                .clickable { state.selectedRankRid = p.id }
                                 .padding(horizontal = 12.dp, vertical = 6.dp)
                         ) {
                             Text(p.name, color = if (sel) Color.White else c.label, style = MaterialTheme.typography.labelLarge)
@@ -195,14 +196,14 @@ fun BiliScreen(
                 }
             }
 
-            if (loading && videos.isEmpty() && liveRooms.isEmpty()) {
+            if (state.loading && state.videos.isEmpty() && state.liveRooms.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = c.accent)
                 }
-            } else if (error != null && videos.isEmpty() && liveRooms.isEmpty()) {
+            } else if (state.error != null && state.videos.isEmpty() && state.liveRooms.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(error ?: "加载失败", color = c.secondaryLabel, modifier = Modifier.padding(16.dp))
+                        Text(state.error ?: "加载失败", color = c.secondaryLabel, modifier = Modifier.padding(16.dp))
                         Button(
                             onClick = { loadData(true) },
                             shape = RoundedCornerShape(16.dp),
@@ -210,30 +211,32 @@ fun BiliScreen(
                         ) { Text("重试") }
                     }
                 }
-            } else if (activeTab == BiliSubTab.LIVE) {
+            } else if (state.activeTab == BiliSubTab.LIVE) {
                 LazyVerticalGrid(
+                    state = state.liveGridState,
                     columns = GridCells.Fixed(2),
                     contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = floatingBottomPad),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(liveRooms, key = { it.roomId }) { rm ->
-                        BiliLiveCard(room = rm, onClick = { activeLiveRoom = rm })
+                    items(state.liveRooms, key = { it.roomId }) { rm ->
+                        BiliLiveCard(room = rm, onClick = { state.activeLiveRoom = rm })
                     }
                 }
             } else {
                 LazyVerticalGrid(
+                    state = state.gridState,
                     columns = GridCells.Fixed(2),
                     contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = floatingBottomPad),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(videos, key = { "${it.bvid}_${it.aid}" }) { v ->
+                    items(state.videos, key = { "${it.bvid}_${it.aid}" }) { v ->
                         BiliVideoCard(video = v, onClick = { onOpenVideo(v.bvid, v.cid) })
                     }
-                    if (activeTab != BiliSubTab.RANK && videos.isNotEmpty()) {
+                    if (state.activeTab != BiliSubTab.RANK && state.videos.isNotEmpty()) {
                         item {
                             Button(
                                 onClick = { loadData(false) },
@@ -259,9 +262,9 @@ fun BiliScreen(
         ) {
             LiquidGlassSegmentedControl(
                 items = BiliSubTab.entries,
-                selectedIndex = activeTab.ordinal,
+                selectedIndex = state.activeTab.ordinal,
                 labelOf = { it.label },
-                onSelect = { activeTab = BiliSubTab.entries[it] },
+                onSelect = { state.activeTab = BiliSubTab.entries[it] },
                 height = 36.dp,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -426,7 +429,7 @@ private fun BiliLiveOverlay(
         } else {
             CircularProgressIndicator(color = Color.White, modifier = Modifier.align(Alignment.Center))
         }
-        LiquidGlassSurface(
+        SoftLightSurface(
             shape = RoundedCornerShape(22.dp),
             onDarkMedia = true,
             modifier = Modifier

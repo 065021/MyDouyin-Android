@@ -154,9 +154,9 @@ fun SettingsScreen(
             }
         }
 
-        CupertinoGroupedSection(header = "外观与 iOS 27 液态玻璃") {
+        CupertinoGroupedSection(header = "外观与 OPPO 柔光视效") {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("界面风格（iOS 27 Liquid Glass）", style = MaterialTheme.typography.bodyMedium, color = c.label, fontWeight = FontWeight.Medium)
+                Text("界面风格（ColorOS 柔光视效）", style = MaterialTheme.typography.bodyMedium, color = c.label, fontWeight = FontWeight.Medium)
                 CupertinoSegmentedControl(
                     items = ThemeMode.entries,
                     selectedIndex = settings.themeMode.ordinal,
@@ -169,8 +169,8 @@ fun SettingsScreen(
             }
             HorizontalDivider(thickness = 0.5.dp, color = c.separator, modifier = Modifier.padding(start = 16.dp))
             CupertinoListRow(
-                title = "Liquid Glass 实时液态折射模糊",
-                subtitle = "开启实时视频与卡片背景折射模糊 + AGSL 高光边缘",
+                title = "OPPO 柔光实时景深模糊",
+                subtitle = "开启实时视频与卡片背景柔光模糊 + 羽化高光边缘",
                 icon = Icons.Default.BlurOn,
                 iconBgColor = c.systemIndigo,
                 showDivider = false,

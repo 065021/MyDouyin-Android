@@ -27,47 +27,49 @@ import dev.margbug.mydouyin.data.CoreRepository
 import dev.margbug.mydouyin.data.model.BiliVideo
 import dev.margbug.mydouyin.data.model.DyVideo
 import dev.margbug.mydouyin.data.model.HgSeries
-import dev.margbug.mydouyin.data.model.HubSearchResponse
 import dev.margbug.mydouyin.ui.cupertino.CupertinoGroupedSection
 import dev.margbug.mydouyin.ui.cupertino.CupertinoSegmentedControl
 import dev.margbug.mydouyin.ui.cupertino.cupertinoPressScale
+import dev.margbug.mydouyin.ui.state.SearchSessionState
 import dev.margbug.mydouyin.ui.theme.LocalCupertinoColors
 import kotlinx.coroutines.launch
 
 @Composable
 fun SearchScreen(
     repo: CoreRepository,
+    state: SearchSessionState,
     onOpenDouyinVideo: (DyVideo) -> Unit,
     onOpenHongguoSeries: (String, Int) -> Unit,
     onOpenBiliVideo: (String, Long) -> Unit
 ) {
     val c = LocalCupertinoColors.current
     val scope = rememberCoroutineScope()
-    var query by remember { mutableStateOf("") }
     val sourceTabs = remember { listOf("all" to "全部", "douyin" to "抖音", "hongguo" to "红果", "bili" to "B站") }
-    var selectedIdx by remember { mutableIntStateOf(0) }
-    var loading by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf<HubSearchResponse?>(null) }
-    var hotDy by remember { mutableStateOf<List<String>>(emptyList()) }
-    var hotBili by remember { mutableStateOf<List<String>>(emptyList()) }
 
     fun performSearch(q: String) {
         val trimmed = q.trim()
         if (trimmed.isEmpty()) return
-        query = trimmed
-        val srcKey = sourceTabs[selectedIdx].first
+        state.query = trimmed
+        val srcKey = sourceTabs[state.selectedIdx].first
         val sources = if (srcKey == "all") "douyin,hongguo,bili" else srcKey
         scope.launch {
-            loading = true
+            state.loading = true
             runCatching { repo.hubSearch(trimmed, sources) }
-                .onSuccess { result = it }
-            loading = false
+                .onSuccess {
+                    state.result = it
+                    state.listState.scrollToItem(0)
+                }
+            state.loading = false
         }
     }
 
     LaunchedEffect(Unit) {
-        runCatching { repo.dyHot() }.onSuccess { list -> hotDy = list.take(8).map { it.word } }
-        runCatching { repo.biliHot() }.onSuccess { list -> hotBili = list.take(8).map { it.keyword } }
+        if (state.hotDy.isEmpty()) {
+            runCatching { repo.dyHot() }.onSuccess { list -> state.hotDy = list.take(8).map { it.word } }
+        }
+        if (state.hotBili.isEmpty()) {
+            runCatching { repo.biliHot() }.onSuccess { list -> state.hotBili = list.take(8).map { it.keyword } }
+        }
     }
 
     Column(
@@ -82,15 +84,15 @@ fun SearchScreen(
         Spacer(Modifier.height(10.dp))
 
         OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
+            value = state.query,
+            onValueChange = { state.query = it },
             placeholder = { Text("搜索抖音、红果短剧、B站内容...") },
             singleLine = true,
             shape = RoundedCornerShape(14.dp),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { performSearch(query) }),
+            keyboardActions = KeyboardActions(onSearch = { performSearch(state.query) }),
             trailingIcon = {
-                IconButton(onClick = { performSearch(query) }) {
+                IconButton(onClick = { performSearch(state.query) }) {
                     Icon(Icons.Default.Search, contentDescription = "搜索", tint = c.accent)
                 }
             },
@@ -100,11 +102,11 @@ fun SearchScreen(
         Spacer(Modifier.height(10.dp))
         CupertinoSegmentedControl(
             items = sourceTabs,
-            selectedIndex = selectedIdx,
+            selectedIndex = state.selectedIdx,
             labelOf = { it.second },
             onSelect = { idx ->
-                selectedIdx = idx
-                if (query.isNotBlank()) performSearch(query)
+                state.selectedIdx = idx
+                if (state.query.isNotBlank()) performSearch(state.query)
             },
             modifier = Modifier.fillMaxWidth()
         )
@@ -112,19 +114,19 @@ fun SearchScreen(
         Spacer(Modifier.height(10.dp))
 
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 100.dp
-        if (loading) {
+        if (state.loading) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = c.accent)
             }
-        } else if (result == null) {
+        } else if (state.result == null) {
             LazyColumn(
                 contentPadding = PaddingValues(bottom = navBottom),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                if (hotDy.isNotEmpty()) {
+                if (state.hotDy.isNotEmpty()) {
                     item {
                         CupertinoGroupedSection(header = "抖音热搜") {
-                            hotDy.forEachIndexed { i, word ->
+                            state.hotDy.forEachIndexed { i, word ->
                                 Text(
                                     text = "${i + 1}.  $word",
                                     color = c.label,
@@ -134,17 +136,17 @@ fun SearchScreen(
                                         .clickable { performSearch(word) }
                                         .padding(horizontal = 16.dp, vertical = 11.dp)
                                 )
-                                if (i < hotDy.lastIndex) {
+                                if (i < state.hotDy.lastIndex) {
                                     HorizontalDivider(thickness = 0.5.dp, color = c.separator, modifier = Modifier.padding(start = 16.dp))
                                 }
                             }
                         }
                     }
                 }
-                if (hotBili.isNotEmpty()) {
+                if (state.hotBili.isNotEmpty()) {
                     item {
                         CupertinoGroupedSection(header = "B站热搜") {
-                            hotBili.forEachIndexed { i, word ->
+                            state.hotBili.forEachIndexed { i, word ->
                                 Text(
                                     text = "${i + 1}.  $word",
                                     color = c.label,
@@ -154,7 +156,7 @@ fun SearchScreen(
                                         .clickable { performSearch(word) }
                                         .padding(horizontal = 16.dp, vertical = 11.dp)
                                 )
-                                if (i < hotBili.lastIndex) {
+                                if (i < state.hotBili.lastIndex) {
                                     HorizontalDivider(thickness = 0.5.dp, color = c.separator, modifier = Modifier.padding(start = 16.dp))
                                 }
                             }
@@ -163,8 +165,9 @@ fun SearchScreen(
                 }
             }
         } else {
-            val r = result!!
+            val r = state.result!!
             LazyColumn(
+                state = state.listState,
                 contentPadding = PaddingValues(bottom = navBottom),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {

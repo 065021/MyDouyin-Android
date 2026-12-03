@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -24,23 +25,32 @@ import dev.margbug.mydouyin.data.CoreRepository
 import dev.margbug.mydouyin.data.model.HubHistoryItem
 import dev.margbug.mydouyin.ui.components.formatRelativeDate
 import dev.margbug.mydouyin.ui.cupertino.cupertinoPressScale
+import dev.margbug.mydouyin.ui.state.HistorySessionState
 import dev.margbug.mydouyin.ui.theme.LocalCupertinoColors
 import kotlinx.coroutines.launch
 
 @Composable
 fun HistoryScreen(
     repo: CoreRepository,
+    state: HistorySessionState,
     onOpenItem: (HubHistoryItem) -> Unit
 ) {
     val c = LocalCupertinoColors.current
     val scope = rememberCoroutineScope()
-    var items by remember { mutableStateOf<List<HubHistoryItem>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
+
+    fun refreshHistory() {
+        scope.launch {
+            state.loading = true
+            runCatching { repo.hubHistory() }.onSuccess {
+                state.items = it
+                state.loaded = true
+            }
+            state.loading = false
+        }
+    }
 
     LaunchedEffect(Unit) {
-        loading = true
-        runCatching { repo.hubHistory() }.onSuccess { items = it }
-        loading = false
+        if (!state.loaded) refreshHistory()
     }
 
     Column(
@@ -57,35 +67,41 @@ fun HistoryScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Text("观看历史", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = c.label)
-            if (items.isNotEmpty()) {
-                TextButton(onClick = {
-                    scope.launch {
-                        runCatching { repo.clearHistory() }.onSuccess { items = emptyList() }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { refreshHistory() }) {
+                    Icon(Icons.Default.Refresh, contentDescription = "刷新", tint = c.systemBlue)
+                }
+                if (state.items.isNotEmpty()) {
+                    TextButton(onClick = {
+                        scope.launch {
+                            runCatching { repo.clearHistory() }.onSuccess { state.items = emptyList() }
+                        }
+                    }) {
+                        Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = c.systemRed, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("清空", color = c.systemRed)
                     }
-                }) {
-                    Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = c.systemRed, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("清空", color = c.systemRed)
                 }
             }
         }
         Spacer(Modifier.height(10.dp))
 
         when {
-            loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            state.loading && state.items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = c.accent)
             }
-            items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            state.items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("暂无观看记录", color = c.secondaryLabel)
             }
             else -> LazyColumn(
+                state = state.listState,
                 contentPadding = PaddingValues(
                     bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 100.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(items, key = { "${it.src}_${it.id}_${it.at}" }) { item ->
+                items(state.items, key = { "${it.src}_${it.id}_${it.at}" }) { item ->
                     val imgSrc = when (item.src) {
                         "hongguo" -> "hg"
                         "bili" -> "bili"

@@ -5,16 +5,23 @@ import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -31,9 +38,12 @@ import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.chrisbanes.haze.HazeState
@@ -41,12 +51,14 @@ import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import dev.margbug.mydouyin.ui.theme.LocalCupertinoColors
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 val LocalHazeState = staticCompositionLocalOf<HazeState?> { null }
 val LocalLiquidGlassEnabled = staticCompositionLocalOf { true }
 val LocalOnDarkMedia = staticCompositionLocalOf { false }
 
-private const val LIQUID_GLASS_OPTICAL_AGSL = """
+private const val OPPO_SOFT_LIGHT_AGSL = """
 uniform float2 uSize;
 uniform float uDarkMode;
 
@@ -54,45 +66,36 @@ half4 main(float2 fragCoord) {
     float2 uv = fragCoord / max(uSize, float2(1.0, 1.0));
     float2 centered = uv - float2(0.5, 0.5);
 
-    // Top convex lens highlight crescent
-    float topBand = exp(-uv.y * 8.5) * (1.0 - abs(centered.x) * 0.55);
+    // OPPO ColorOS soft-box top diffused overhead illumination
+    float topBloom = exp(-uv.y * 5.2) * (1.0 - abs(centered.x) * 0.45);
 
-    // Diagonal internal glass caustic sheen
-    float diagDist = abs((uv.x * 0.65 + uv.y) - 0.52);
-    float caustic = exp(-diagDist * diagDist * 26.0) * 0.22;
+    // Silky feathered center luminescence (gentle warm pearl glow)
+    float radialDist = length(float2(centered.x * 0.85, (uv.y - 0.15) * 1.35));
+    float centerGlow = exp(-radialDist * radialDist * 3.8) * 0.24;
 
-    // Chromatic Fresnel dispersion along vertical/horizontal rim
-    float edgeY = smoothstep(0.18, 0.50, abs(centered.y));
-    float edgeX = smoothstep(0.32, 0.50, abs(centered.x));
-    float fresnel = max(edgeY, edgeX * 0.85);
+    // Smooth non-chromatic feathered edge diffusion
+    float edgeDist = max(abs(centered.x), abs(centered.y));
+    float featherRim = smoothstep(0.26, 0.50, edgeDist) * 0.14;
 
-    // Subtle bottom bounce light
-    float bottomBounce = exp(-(1.0 - uv.y) * 14.0) * 0.35;
-
-    float baseGlow = (topBand * 0.26 + caustic + bottomBounce * 0.14);
-    float rimGlow = fresnel * 0.18;
-
-    half3 tint = half3(1.0, 1.0, 1.0);
-    // Slight cool cyan -> pearl chromatic edge glint characteristic of iOS 27 Liquid Glass
-    tint.r += half(fresnel * (uv.x - 0.5) * 0.12);
-    tint.b += half(fresnel * (0.5 - uv.x) * 0.16);
-
-    float intensity = uDarkMode > 0.5 ? (baseGlow * 0.62 + rimGlow * 0.90) : (baseGlow * 0.95 + rimGlow * 0.72);
-    return half4(tint * half(intensity), half(clamp(intensity, 0.0, 0.42)));
+    // Gentle warm soft-light tone
+    half3 warmPearl = uDarkMode > 0.5 ? half3(0.96, 0.96, 0.99) : half3(1.0, 0.995, 0.985);
+    float rawAlpha = topBloom * 0.22 + centerGlow + featherRim;
+    float intensity = uDarkMode > 0.5 ? rawAlpha * 0.48 : rawAlpha * 0.72;
+    return half4(warmPearl * half(intensity), half(clamp(intensity, 0.0, 0.34)));
 }
 """
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 @Composable
-private fun rememberLiquidGlassShaderBrush(isDarkGlass: Boolean): ShaderBrush? {
+private fun rememberSoftLightShaderBrush(isDarkSurface: Boolean): ShaderBrush? {
     val shader = remember {
-        runCatching { RuntimeShader(LIQUID_GLASS_OPTICAL_AGSL) }.getOrNull()
+        runCatching { RuntimeShader(OPPO_SOFT_LIGHT_AGSL) }.getOrNull()
     } ?: return null
-    return remember(shader, isDarkGlass) {
+    return remember(shader, isDarkSurface) {
         object : ShaderBrush() {
             override fun createShader(size: androidx.compose.ui.geometry.Size): android.graphics.Shader {
                 shader.setFloatUniform("uSize", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
-                shader.setFloatUniform("uDarkMode", if (isDarkGlass) 1f else 0f)
+                shader.setFloatUniform("uDarkMode", if (isDarkSurface) 1f else 0f)
                 return shader
             }
         }
@@ -105,77 +108,71 @@ fun LiquidGlassSurface(
     shape: Shape = RoundedCornerShape(26.dp),
     onDarkMedia: Boolean = LocalOnDarkMedia.current,
     tintOverride: Color? = null,
-    blurRadius: Dp = 26.dp,
-    elevation: Dp = 10.dp,
+    blurRadius: Dp = 32.dp,
+    elevation: Dp = 12.dp,
     content: @Composable BoxScope.() -> Unit
 ) {
     val c = LocalCupertinoColors.current
     val hazeState = LocalHazeState.current
-    val liquidEnabled = LocalLiquidGlassEnabled.current
-    val darkGlass = c.isDark || onDarkMedia
+    val softLightEnabled = LocalLiquidGlassEnabled.current
+    val darkSurface = c.isDark || onDarkMedia
 
-    val baseTint = tintOverride ?: if (darkGlass) {
-        Color(0x6B14141A)
+    val baseTint = tintOverride ?: if (darkSurface) {
+        Color(0x8A1A1B20)
     } else {
-        Color(0x9CF9FAFD)
+        Color(0xB8F8F9FC)
     }
 
-    val fallbackBg = tintOverride?.copy(alpha = 0.88f) ?: if (darkGlass) {
-        Color(0xCC18181E)
+    val fallbackBg = tintOverride?.copy(alpha = 0.90f) ?: if (darkSurface) {
+        Color(0xD81B1C22)
     } else {
-        Color(0xE8F7F7FA)
+        Color(0xF0F7F8FB)
     }
 
-    val specularBrush = remember(darkGlass) {
-        if (darkGlass) {
-            Brush.linearGradient(
+    val softRimBrush = remember(darkSurface) {
+        if (darkSurface) {
+            Brush.verticalGradient(
                 colorStops = arrayOf(
-                    0.00f to Color.White.copy(alpha = 0.52f),
-                    0.28f to Color(0xFFBFE7FF).copy(alpha = 0.24f),
-                    0.62f to Color.White.copy(alpha = 0.08f),
-                    1.00f to Color.White.copy(alpha = 0.26f)
-                ),
-                start = Offset.Zero,
-                end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
+                    0.00f to Color.White.copy(alpha = 0.24f),
+                    0.50f to Color.White.copy(alpha = 0.09f),
+                    1.00f to Color.White.copy(alpha = 0.14f)
+                )
             )
         } else {
-            Brush.linearGradient(
+            Brush.verticalGradient(
                 colorStops = arrayOf(
-                    0.00f to Color.White.copy(alpha = 0.94f),
-                    0.34f to Color.White.copy(alpha = 0.42f),
-                    0.70f to Color.Black.copy(alpha = 0.06f),
-                    1.00f to Color.White.copy(alpha = 0.72f)
-                ),
-                start = Offset.Zero,
-                end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
+                    0.00f to Color.White.copy(alpha = 0.92f),
+                    0.55f to Color.White.copy(alpha = 0.56f),
+                    1.00f to Color.Black.copy(alpha = 0.05f)
+                )
             )
         }
     }
 
-    val fallbackInnerHighlight = remember(darkGlass) {
+    val fallbackInnerDiffuser = remember(darkSurface) {
         Brush.verticalGradient(
             listOf(
-                Color.White.copy(alpha = if (darkGlass) 0.16f else 0.45f),
+                Color.White.copy(alpha = if (darkSurface) 0.11f else 0.42f),
                 Color.Transparent,
-                Color.White.copy(alpha = if (darkGlass) 0.05f else 0.14f)
+                Color.White.copy(alpha = if (darkSurface) 0.04f else 0.12f)
             )
         )
     }
 
-    val agslBrush = if (liquidEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        rememberLiquidGlassShaderBrush(darkGlass)
+    val agslBrush = if (softLightEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        rememberSoftLightShaderBrush(darkSurface)
     } else {
         null
     }
 
-    val hazeModifier = if (liquidEnabled && hazeState != null) {
+    val hazeModifier = if (softLightEnabled && hazeState != null) {
         Modifier.hazeEffect(
             state = hazeState,
             style = HazeStyle(
-                backgroundColor = if (darkGlass) Color(0xFF0E0E12) else Color(0xFFF2F2F7),
+                backgroundColor = if (darkSurface) Color(0xFF141418) else Color(0xFFF3F4F8),
                 tint = HazeTint(color = baseTint),
                 blurRadius = blurRadius,
-                noiseFactor = 0.06f,
+                noiseFactor = 0.045f,
                 fallbackTint = HazeTint(color = fallbackBg)
             )
         )
@@ -188,8 +185,8 @@ fun LiquidGlassSurface(
             .shadow(
                 elevation = elevation,
                 shape = shape,
-                ambientColor = Color.Black.copy(alpha = if (darkGlass) 0.45f else 0.16f),
-                spotColor = Color.Black.copy(alpha = if (darkGlass) 0.45f else 0.16f)
+                ambientColor = Color.Black.copy(alpha = if (darkSurface) 0.36f else 0.11f),
+                spotColor = Color.Black.copy(alpha = if (darkSurface) 0.36f else 0.11f)
             )
             .clip(shape)
             .then(hazeModifier)
@@ -197,12 +194,103 @@ fun LiquidGlassSurface(
                 if (agslBrush != null) {
                     drawRect(brush = agslBrush)
                 } else {
-                    drawRect(brush = fallbackInnerHighlight)
+                    drawRect(brush = fallbackInnerDiffuser)
                 }
             }
-            .border(width = 1.dp, brush = specularBrush, shape = shape),
+            .border(width = 0.75.dp, brush = softRimBrush, shape = shape),
         content = content
     )
+}
+
+@Composable
+fun SoftLightSurface(
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(26.dp),
+    onDarkMedia: Boolean = LocalOnDarkMedia.current,
+    tintOverride: Color? = null,
+    blurRadius: Dp = 32.dp,
+    elevation: Dp = 12.dp,
+    content: @Composable BoxScope.() -> Unit
+) = LiquidGlassSurface(
+    modifier = modifier,
+    shape = shape,
+    onDarkMedia = onDarkMedia,
+    tintOverride = tintOverride,
+    blurRadius = blurRadius,
+    elevation = elevation,
+    content = content
+)
+
+@Composable
+internal fun Modifier.draggableTabPointer(
+    count: Int,
+    segWidthPx: Float,
+    safeIndex: Int,
+    onDragStart: (Float) -> Unit,
+    onDragMove: (Float) -> Unit,
+    onDragCancel: () -> Unit,
+    onCommitIndex: (Int) -> Unit
+): Modifier {
+    val haptic = LocalHapticFeedback.current
+    val maxOffsetPx = (count - 1).coerceAtLeast(0) * segWidthPx
+    return pointerInput(count, segWidthPx, safeIndex) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            if (segWidthPx <= 0f || count <= 0) return@awaitEachGesture
+            val downX = down.position.x
+            val downY = down.position.y
+            var moved = false
+            var latestOffset = (safeIndex * segWidthPx).coerceIn(0f, maxOffsetPx)
+            var lastHapticIdx = safeIndex
+            val slop = viewConfiguration.touchSlop
+            try {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id }
+                        ?: event.changes.firstOrNull()
+                        ?: break
+                    if (!change.pressed) {
+                        val targetIdx = if (moved) {
+                            change.consume()
+                            (latestOffset / segWidthPx).roundToInt().coerceIn(0, count - 1)
+                        } else {
+                            (downX / segWidthPx).toInt().coerceIn(0, count - 1)
+                        }
+                        onDragCancel()
+                        if (targetIdx != safeIndex) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        onCommitIndex(targetIdx)
+                        break
+                    }
+                    val cx = change.position.x
+                    val dx = cx - downX
+                    val dy = change.position.y - downY
+                    if (!moved && (abs(dx) > slop || abs(dy) > slop * 1.4f)) {
+                        if (abs(dx) >= abs(dy)) {
+                            moved = true
+                            latestOffset = (cx - segWidthPx / 2f).coerceIn(0f, maxOffsetPx)
+                            onDragStart(latestOffset)
+                        } else {
+                            break
+                        }
+                    }
+                    if (moved) {
+                        change.consume()
+                        latestOffset = (cx - segWidthPx / 2f).coerceIn(0f, maxOffsetPx)
+                        onDragMove(latestOffset)
+                        val hoverIdx = (latestOffset / segWidthPx).roundToInt().coerceIn(0, count - 1)
+                        if (hoverIdx != lastHapticIdx) {
+                            lastHapticIdx = hoverIdx
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                    }
+                }
+            } finally {
+                onDragCancel()
+            }
+        }
+    }
 }
 
 @Composable
@@ -212,21 +300,22 @@ fun <T> LiquidGlassSegmentedControl(
     labelOf: (T) -> String,
     accentOf: ((T) -> Color)? = null,
     onSelect: (Int) -> Unit,
+    onReselect: ((Int) -> Unit)? = null,
     onDarkMedia: Boolean = LocalOnDarkMedia.current,
     height: Dp = 40.dp,
     modifier: Modifier = Modifier
 ) {
     val c = LocalCupertinoColors.current
-    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
     if (items.isEmpty()) return
 
-    val darkGlass = c.isDark || onDarkMedia
+    val darkSurface = c.isDark || onDarkMedia
     val safeIndex = selectedIndex.coerceIn(0, items.lastIndex)
 
-    LiquidGlassSurface(
+    SoftLightSurface(
         shape = CircleShape,
         onDarkMedia = onDarkMedia,
-        blurRadius = 26.dp,
+        blurRadius = 32.dp,
         elevation = 10.dp,
         modifier = modifier.height(height)
     ) {
@@ -236,69 +325,103 @@ fun <T> LiquidGlassSegmentedControl(
                 .padding(3.5.dp)
         ) {
             val segWidth = maxWidth / items.size
-            val thumbOffset by animateDpAsState(
-                targetValue = segWidth * safeIndex,
-                animationSpec = spring(dampingRatio = 0.66f, stiffness = Spring.StiffnessMediumLow),
-                label = "liquidSegOffset"
+            val segWidthPx = with(density) { segWidth.toPx() }
+
+            var isDragging by remember { mutableStateOf(false) }
+            var dragOffsetPx by remember { mutableFloatStateOf(safeIndex * segWidthPx) }
+
+            LaunchedEffect(safeIndex, segWidthPx) {
+                if (!isDragging) {
+                    dragOffsetPx = safeIndex * segWidthPx
+                }
+            }
+
+            val animatedOffsetPx by animateFloatAsState(
+                targetValue = if (isDragging) dragOffsetPx else safeIndex * segWidthPx,
+                animationSpec = if (isDragging) snap() else spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMediumLow),
+                label = "softSegOffsetPx"
             )
-            val selectedItem = items[safeIndex]
+            val lensScale by animateFloatAsState(
+                targetValue = if (isDragging) 1.04f else 1.0f,
+                animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+                label = "softSegLensScale"
+            )
+
+            val previewIndex = if (isDragging && segWidthPx > 0f) {
+                (dragOffsetPx / segWidthPx).roundToInt().coerceIn(0, items.lastIndex)
+            } else {
+                safeIndex
+            }
+            val selectedItem = items[previewIndex]
             val thumbColor by animateColorAsState(
                 targetValue = accentOf?.invoke(selectedItem)?.copy(alpha = 0.90f)
-                    ?: if (darkGlass) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.92f),
-                label = "liquidSegColor"
+                    ?: if (darkSurface) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.95f),
+                label = "softSegColor"
             )
             val thumbBorderColor = if (accentOf != null) {
-                Color.White.copy(alpha = 0.45f)
-            } else if (darkGlass) {
-                Color.White.copy(alpha = 0.34f)
+                Color.White.copy(alpha = 0.36f)
+            } else if (darkSurface) {
+                Color.White.copy(alpha = 0.28f)
             } else {
                 Color.White
             }
 
-            // Elastic floating glass lens indicator
             Box(
                 modifier = Modifier
-                    .offset(x = thumbOffset)
-                    .width(segWidth)
-                    .fillMaxHeight()
-                    .shadow(if (darkGlass && accentOf == null) 0.dp else 4.dp, CircleShape)
-                    .clip(CircleShape)
-                    .background(thumbColor)
-                    .border(0.75.dp, thumbBorderColor, CircleShape)
-            )
+                    .fillMaxSize()
+                    .draggableTabPointer(
+                        count = items.size,
+                        segWidthPx = segWidthPx,
+                        safeIndex = safeIndex,
+                        onDragStart = { off -> isDragging = true; dragOffsetPx = off },
+                        onDragMove = { off -> dragOffsetPx = off },
+                        onDragCancel = { isDragging = false },
+                        onCommitIndex = { targetIdx ->
+                            if (targetIdx != safeIndex) onSelect(targetIdx)
+                            else onReselect?.invoke(targetIdx)
+                        }
+                    )
+            ) {
+                // Draggable & spring-snapping soft-light lens
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(animatedOffsetPx.roundToInt(), 0) }
+                        .width(segWidth)
+                        .fillMaxHeight()
+                        .graphicsLayer {
+                            scaleX = lensScale
+                            scaleY = lensScale
+                        }
+                        .shadow(if (darkSurface && accentOf == null) 0.dp else 4.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(thumbColor)
+                        .border(0.75.dp, thumbBorderColor, CircleShape)
+                )
 
-            Row(modifier = Modifier.fillMaxSize()) {
-                items.forEachIndexed { idx, item ->
-                    val isSel = idx == safeIndex
-                    val txtColor = when {
-                        isSel && accentOf != null -> Color.White
-                        isSel && darkGlass -> Color.White
-                        isSel -> Color(0xFF111114)
-                        darkGlass -> Color.White.copy(alpha = 0.78f)
-                        else -> Color(0xFF3A3A3F)
-                    }
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .width(segWidth)
-                            .fillMaxHeight()
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) {
-                                if (idx != selectedIndex) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSelect(idx)
-                                }
-                            }
-                    ) {
-                        Text(
-                            text = labelOf(item),
-                            color = txtColor,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1
-                        )
+                Row(modifier = Modifier.fillMaxSize()) {
+                    items.forEachIndexed { idx, item ->
+                        val isSel = idx == previewIndex
+                        val txtColor = when {
+                            isSel && accentOf != null -> Color.White
+                            isSel && darkSurface -> Color.White
+                            isSel -> Color(0xFF141418)
+                            darkSurface -> Color.White.copy(alpha = 0.78f)
+                            else -> Color(0xFF3E3E45)
+                        }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .width(segWidth)
+                                .fillMaxHeight()
+                        ) {
+                            Text(
+                                text = labelOf(item),
+                                color = txtColor,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
@@ -311,14 +434,16 @@ fun FloatingLiquidGlassBottomBar(
     tabs: List<CupertinoTabItem>,
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
+    onReselect: ((Int) -> Unit)? = null,
     onDarkMedia: Boolean = LocalOnDarkMedia.current,
     modifier: Modifier = Modifier
 ) {
     val c = LocalCupertinoColors.current
     val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
     if (tabs.isEmpty()) return
 
-    val darkGlass = c.isDark || onDarkMedia
+    val darkSurface = c.isDark || onDarkMedia
     val safeIndex = selectedIndex.coerceIn(0, tabs.lastIndex)
 
     Box(
@@ -328,10 +453,10 @@ fun FloatingLiquidGlassBottomBar(
             .padding(horizontal = 18.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
-        LiquidGlassSurface(
+        SoftLightSurface(
             shape = RoundedCornerShape(31.dp),
             onDarkMedia = onDarkMedia,
-            blurRadius = 28.dp,
+            blurRadius = 34.dp,
             elevation = 14.dp,
             modifier = Modifier
                 .fillMaxWidth()
@@ -343,13 +468,34 @@ fun FloatingLiquidGlassBottomBar(
                     .padding(4.dp)
             ) {
                 val tabWidth = maxWidth / tabs.size
-                val lensOffset by animateDpAsState(
-                    targetValue = tabWidth * safeIndex,
-                    animationSpec = spring(dampingRatio = 0.64f, stiffness = Spring.StiffnessMediumLow),
-                    label = "floatingTabLens"
-                )
+                val tabWidthPx = with(density) { tabWidth.toPx() }
 
-                val lensFill = if (darkGlass) {
+                var isDragging by remember { mutableStateOf(false) }
+                var dragOffsetPx by remember { mutableFloatStateOf(safeIndex * tabWidthPx) }
+
+                LaunchedEffect(safeIndex, tabWidthPx) {
+                    if (!isDragging) {
+                        dragOffsetPx = safeIndex * tabWidthPx
+                    }
+                }
+
+                val animatedOffsetPx by animateFloatAsState(
+                    targetValue = if (isDragging) dragOffsetPx else safeIndex * tabWidthPx,
+                    animationSpec = if (isDragging) snap() else spring(dampingRatio = 0.66f, stiffness = Spring.StiffnessMediumLow),
+                    label = "softTabLensOffsetPx"
+                )
+                val lensScale by animateFloatAsState(
+                    targetValue = if (isDragging) 1.05f else 1.0f,
+                    animationSpec = spring(dampingRatio = 0.64f, stiffness = Spring.StiffnessMedium),
+                    label = "softTabLensScale"
+                )
+                val previewIndex = if (isDragging && tabWidthPx > 0f) {
+                    (dragOffsetPx / tabWidthPx).roundToInt().coerceIn(0, tabs.lastIndex)
+                } else {
+                    safeIndex
+                }
+
+                val lensFill = if (darkSurface) {
                     Brush.verticalGradient(
                         listOf(
                             Color.White.copy(alpha = 0.22f),
@@ -359,78 +505,172 @@ fun FloatingLiquidGlassBottomBar(
                 } else {
                     Brush.verticalGradient(
                         listOf(
-                            Color.White.copy(alpha = 0.92f),
-                            Color.White.copy(alpha = 0.68f)
+                            Color.White.copy(alpha = 0.94f),
+                            Color.White.copy(alpha = 0.72f)
                         )
                     )
                 }
 
-                // Active sliding liquid lens capsule
                 Box(
                     modifier = Modifier
-                        .offset(x = lensOffset)
-                        .width(tabWidth)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(27.dp))
-                        .background(lensFill)
-                        .border(
-                            0.75.dp,
-                            Color.White.copy(alpha = if (darkGlass) 0.32f else 0.95f),
-                            RoundedCornerShape(27.dp)
+                        .fillMaxSize()
+                        .draggableTabPointer(
+                            count = tabs.size,
+                            segWidthPx = tabWidthPx,
+                            safeIndex = safeIndex,
+                            onDragStart = { off -> isDragging = true; dragOffsetPx = off },
+                            onDragMove = { off -> dragOffsetPx = off },
+                            onDragCancel = { isDragging = false },
+                            onCommitIndex = { targetIdx ->
+                                if (targetIdx != safeIndex) onSelect(targetIdx)
+                                else onReselect?.invoke(targetIdx)
+                            }
                         )
-                )
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxSize()
                 ) {
-                    tabs.forEachIndexed { idx, tab ->
-                        val selected = idx == safeIndex
-                        val scale by animateFloatAsState(
-                            targetValue = if (selected) 1.08f else 1.0f,
-                            animationSpec = spring(dampingRatio = 0.60f, stiffness = Spring.StiffnessMedium),
-                            label = "floatingTabScale"
-                        )
-                        val tint = when {
-                            selected -> c.accent
-                            darkGlass -> Color.White.copy(alpha = 0.78f)
-                            else -> Color(0xFF3C3C43)
-                        }
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null
-                                ) {
-                                    if (idx != selectedIndex) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onSelect(idx)
-                                    }
-                                }
-                        ) {
-                            Icon(
-                                imageVector = tab.icon,
-                                contentDescription = tab.title,
-                                tint = tint,
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .graphicsLayer {
-                                        scaleX = scale
-                                        scaleY = scale
-                                    }
+                    // Draggable soft-light sliding lens
+                    Box(
+                        modifier = Modifier
+                            .offset { IntOffset(animatedOffsetPx.roundToInt(), 0) }
+                            .width(tabWidth)
+                            .fillMaxHeight()
+                            .graphicsLayer {
+                                scaleX = lensScale
+                                scaleY = lensScale
+                            }
+                            .clip(RoundedCornerShape(27.dp))
+                            .background(lensFill)
+                            .border(
+                                0.75.dp,
+                                Color.White.copy(alpha = if (darkSurface) 0.28f else 0.96f),
+                                RoundedCornerShape(27.dp)
                             )
-                            Spacer(Modifier.height(1.dp))
+                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        tabs.forEachIndexed { idx, tab ->
+                            val selected = idx == previewIndex
+                            val scale by animateFloatAsState(
+                                targetValue = if (selected) 1.08f else 1.0f,
+                                animationSpec = spring(dampingRatio = 0.60f, stiffness = Spring.StiffnessMedium),
+                                label = "floatingTabScale"
+                            )
+                            val tint = when {
+                                selected -> c.accent
+                                darkSurface -> Color.White.copy(alpha = 0.78f)
+                                else -> Color(0xFF3C3C43)
+                            }
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                            ) {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = tab.title,
+                                    tint = tint,
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .graphicsLayer {
+                                            scaleX = scale
+                                            scaleY = scale
+                                        }
+                                )
+                                Spacer(Modifier.height(1.dp))
+                                Text(
+                                    text = tab.title,
+                                    color = tint,
+                                    fontSize = 10.5.sp,
+                                    lineHeight = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SoftLightOptionOverlay(
+    title: String,
+    options: List<Pair<String, Boolean>>,
+    onSelect: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val c = LocalCupertinoColors.current
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.45f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            )
+            .padding(24.dp)
+    ) {
+        SoftLightSurface(
+            shape = RoundedCornerShape(24.dp),
+            onDarkMedia = true,
+            blurRadius = 32.dp,
+            elevation = 16.dp,
+            modifier = Modifier
+                .widthIn(min = 240.dp, max = 340.dp)
+                .heightIn(max = 360.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+                Text(
+                    text = title,
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)
+                )
+                HorizontalDivider(thickness = 0.5.dp, color = Color.White.copy(alpha = 0.14f))
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    options.forEachIndexed { idx, (label, selected) ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelect(idx) }
+                                .padding(horizontal = 18.dp, vertical = 12.dp)
+                        ) {
                             Text(
-                                text = tab.title,
-                                color = tint,
-                                fontSize = 10.5.sp,
-                                lineHeight = 12.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1
+                                text = label,
+                                color = if (selected) c.accent else Color.White,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = null,
+                                    tint = c.accent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        if (idx < options.lastIndex) {
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = Color.White.copy(alpha = 0.08f),
+                                modifier = Modifier.padding(horizontal = 16.dp)
                             )
                         }
                     }

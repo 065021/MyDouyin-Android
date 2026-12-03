@@ -19,6 +19,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaController
@@ -45,6 +46,8 @@ fun ExoVideoPlayer(
     mediaMeta: MediaTrackMeta? = null,
     useBackgroundService: Boolean = true,
     onPositionUpdate: (posMs: Long, durMs: Long) -> Unit = { _, _ -> },
+    onSeekConsumed: () -> Unit = {},
+    onVideoSizeChanged: ((width: Int, height: Int) -> Unit)? = null,
     onIsPlayingChanged: ((Boolean) -> Unit)? = null,
     onSkipNext: (() -> Unit)? = null,
     onSkipPrevious: (() -> Unit)? = null,
@@ -93,6 +96,10 @@ fun ExoVideoPlayer(
         if (player == null || !isActive) {
             onDispose { }
         } else {
+            val currentSize = player.videoSize
+            if (currentSize.width > 0 && currentSize.height > 0) {
+                onVideoSizeChanged?.invoke(currentSize.width, currentSize.height)
+            }
             val listener = object : Player.Listener {
                 override fun onPlaybackStateChanged(state: Int) {
                     isBuffering = state == Player.STATE_BUFFERING
@@ -104,8 +111,17 @@ fun ExoVideoPlayer(
 
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     playbackClock?.sync(player.currentPosition.coerceAtLeast(0L), isPlaying, speed)
+                }
+
+                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                     if (!useBackgroundService || PlaybackManager.activeOwnerId == ownerId) {
-                        onIsPlayingChanged?.invoke(isPlaying)
+                        onIsPlayingChanged?.invoke(playWhenReady)
+                    }
+                }
+
+                override fun onVideoSizeChanged(videoSize: VideoSize) {
+                    if (videoSize.width > 0 && videoSize.height > 0) {
+                        onVideoSizeChanged?.invoke(videoSize.width, videoSize.height)
                     }
                 }
 
@@ -178,6 +194,9 @@ fun ExoVideoPlayer(
                 player.setMediaItem(MediaItem.fromUri(url))
                 player.prepare()
                 player.playWhenReady = isPlayingRequested
+                if (isPlayingRequested) {
+                    player.play()
+                }
             }
         }
     }
@@ -207,6 +226,7 @@ fun ExoVideoPlayer(
         if (isActive && seekToMs != null && seekToMs >= 0L) {
             player.seekTo(seekToMs)
             playbackClock?.sync(seekToMs, player.isPlaying, speed)
+            onSeekConsumed()
         }
     }
 

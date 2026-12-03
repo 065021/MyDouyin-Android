@@ -278,6 +278,10 @@ impl DouyinClient {
         }
     }
 
+    pub fn has_session(&self) -> bool {
+        self.login.read().has_session
+    }
+
     pub fn save_cookies(&self, cs: &[DyCookie]) -> Result<bool, String> {
         if let Some(parent) = self.cookie_path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -320,6 +324,17 @@ impl DouyinClient {
     }
 
     async fn call(&self, method: &str, path: &str, extra: &str, body: &str) -> Result<Vec<u8>, String> {
+        self.call_with_referer(method, path, extra, body, None).await
+    }
+
+    async fn call_with_referer(
+        &self,
+        method: &str,
+        path: &str,
+        extra: &str,
+        body: &str,
+        referer: Option<&str>,
+    ) -> Result<Vec<u8>, String> {
         self.ensure_anonymous_if_needed().await;
         let l = self.login.read().clone();
 
@@ -373,7 +388,7 @@ impl DouyinClient {
         };
         req = req
             .header("User-Agent", DOUYIN_UA)
-            .header("Referer", "https://www.douyin.com/")
+            .header("Referer", referer.unwrap_or("https://www.douyin.com/"))
             .header("Cookie", &l.cookie);
         if !l.uifid.is_empty() {
             req = req
@@ -393,7 +408,17 @@ impl DouyinClient {
     }
 
     async fn get_json(&self, method: &str, path: &str, extra: &str) -> Result<Value, String> {
-        let bytes = self.call(method, path, extra, "").await?;
+        self.get_json_with_referer(method, path, extra, None).await
+    }
+
+    async fn get_json_with_referer(
+        &self,
+        method: &str,
+        path: &str,
+        extra: &str,
+        referer: Option<&str>,
+    ) -> Result<Value, String> {
+        let bytes = self.call_with_referer(method, path, extra, "", referer).await?;
         if bytes.is_empty() {
             return Err("抖音返回空响应（可能需要验证或登录）".to_string());
         }
@@ -526,13 +551,17 @@ impl DouyinClient {
             url_enc(video_id),
             cursor
         );
-        let val = self.get_json("GET", "/aweme/v1/web/comment/list/", &q).await?;
+        let referer = format!("https://www.douyin.com/video/{}", video_id);
+        let val = self
+            .get_json_with_referer("GET", "/aweme/v1/web/comment/list/", &q, Some(&referer))
+            .await?;
         let next_cursor = val.get("cursor").and_then(|v| v.as_i64()).unwrap_or(cursor as i64) as i32;
-        let has_more = val.get("has_more").and_then(|v| v.as_i64()).unwrap_or(0) != 0 && next_cursor > cursor;
         self.cursors.write().comments.insert(video_id.to_string(), next_cursor);
 
         let list = val.get("comments").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-        Ok((parse_comments(&list), has_more))
+        let items = parse_comments(&list);
+        let has_more = val.get("has_more").and_then(|v| v.as_i64()).unwrap_or(0) != 0 && !items.is_empty();
+        Ok((items, has_more))
     }
 
     pub async fn replies(&self, video_id: &str, comment_id: &str, reset: bool) -> Result<(Vec<DyComment>, bool), String> {
@@ -545,18 +574,27 @@ impl DouyinClient {
             *cur.replies.get(&key).unwrap_or(&0)
         };
         let q = format!(
-            "item_id={}&comment_id={}&cut_version=1&cursor={}&count=20&item_type=0",
+            "item_id={}&comment_id={}&cut_version=1&cursor={}&count=20&item_type=0&whale_cut_token=&rcFT=",
             url_enc(video_id),
             url_enc(comment_id),
             cursor
         );
-        let val = self.get_json("GET", "/aweme/v1/web/comment/list/reply/", &q).await?;
+        let referer = format!("https://www.douyin.com/video/{}", video_id);
+        let val = self
+            .get_json_with_referer("GET", "/aweme/v1/web/comment/list/reply/", &q, Some(&referer))
+            .await?;
         let next_cursor = val.get("cursor").and_then(|v| v.as_i64()).unwrap_or(cursor as i64) as i32;
-        let has_more = val.get("has_more").and_then(|v| v.as_i64()).unwrap_or(0) != 0 && next_cursor > cursor;
         self.cursors.write().replies.insert(key, next_cursor);
 
-        let list = val.get("comments").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-        Ok((parse_comments(&list), has_more))
+        let list = val
+            .get("comments")
+            .and_then(|v| v.as_array())
+            .or_else(|| val.get("reply_comments").and_then(|v| v.as_array()))
+            .cloned()
+            .unwrap_or_default();
+        let items = parse_comments(&list);
+        let has_more = val.get("has_more").and_then(|v| v.as_i64()).unwrap_or(0) != 0 && !items.is_empty();
+        Ok((items, has_more))
     }
 
     pub async fn danmaku(&self, video_id: &str, duration_ms: i64) -> Result<Vec<DyDanmaku>, String> {
@@ -741,6 +779,14 @@ fn login_from_cookies(cs: &[DyCookie]) -> LoginState {
 
 fn str_field(v: &Value, key: &str) -> String {
     v.get(key).and_then(|x| x.as_str()).unwrap_or("").to_string()
+}
+
+fn id_field(v: &Value, key: &str) -> String {
+    match v.get(key) {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    }
 }
 
 fn first_url(v: &Value) -> String {
@@ -1059,7 +1105,7 @@ fn parse_comments(list: &[Value]) -> Vec<DyComment> {
             }
         }
         out.push(DyComment {
-            id: str_field(c, "cid"),
+            id: id_field(c, "cid"),
             author: str_field(user, "nickname"),
             author_id: str_field(user, "sec_uid"),
             avatar: user.get("avatar_thumb").map(first_url).unwrap_or_default(),

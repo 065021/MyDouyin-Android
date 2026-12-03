@@ -366,7 +366,10 @@ struct DyCommentsQuery {
 
 async fn handle_dy_comments(State(st): State<AppState>, Query(q): Query<DyCommentsQuery>) -> Response {
     match st.dy.comments(q.id.trim(), q.reset == "1").await {
-        Ok((items, has_more)) => Json(json!({ "items": items, "hasMore": has_more })).into_response(),
+        Ok((items, has_more)) => {
+            let guest_limited = items.is_empty() && !st.dy.has_session();
+            Json(json!({ "items": items, "hasMore": has_more, "guestLimited": guest_limited })).into_response()
+        }
         Err(e) => err_json(StatusCode::BAD_GATEWAY, e),
     }
 }
@@ -381,7 +384,10 @@ struct DyRepliesQuery {
 
 async fn handle_dy_replies(State(st): State<AppState>, Query(q): Query<DyRepliesQuery>) -> Response {
     match st.dy.replies(q.id.trim(), q.cid.trim(), q.reset == "1").await {
-        Ok((items, has_more)) => Json(json!({ "items": items, "hasMore": has_more })).into_response(),
+        Ok((items, has_more)) => {
+            let guest_limited = items.is_empty() && !st.dy.has_session();
+            Json(json!({ "items": items, "hasMore": has_more, "guestLimited": guest_limited })).into_response()
+        }
         Err(e) => err_json(StatusCode::BAD_GATEWAY, e),
     }
 }

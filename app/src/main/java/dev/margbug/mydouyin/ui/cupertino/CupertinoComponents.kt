@@ -8,7 +8,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -28,12 +30,15 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.margbug.mydouyin.ui.theme.LocalCupertinoColors
+import kotlin.math.roundToInt
 
 fun Modifier.cupertinoPressScale(scaleDown: Float = 0.96f): Modifier = composed {
     var pressed by remember { mutableStateOf(false) }
@@ -48,13 +53,15 @@ fun Modifier.cupertinoPressScale(scaleDown: Float = 0.96f): Modifier = composed 
             scaleY = scale
         }
         .pointerInput(Unit) {
-            detectTapGestures(
-                onPress = {
-                    pressed = true
-                    tryAwaitRelease()
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false)
+                pressed = true
+                try {
+                    waitForUpOrCancellation()
+                } finally {
                     pressed = false
                 }
-            )
+            }
         }
 }
 
@@ -85,8 +92,9 @@ fun <T> CupertinoSegmentedControl(
     modifier: Modifier = Modifier
 ) {
     val c = LocalCupertinoColors.current
-    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
     if (items.isEmpty()) return
+    val safeIndex = selectedIndex.coerceIn(0, items.lastIndex)
 
     BoxWithConstraints(
         modifier = modifier
@@ -96,12 +104,25 @@ fun <T> CupertinoSegmentedControl(
             .padding(3.dp)
     ) {
         val segWidth = maxWidth / items.size
-        val thumbOffset by animateDpAsState(
-            targetValue = segWidth * selectedIndex.coerceIn(0, items.lastIndex),
-            animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+        val segWidthPx = with(density) { segWidth.toPx() }
+        var isDragging by remember { mutableStateOf(false) }
+        var dragOffsetPx by remember { mutableFloatStateOf(safeIndex * segWidthPx) }
+
+        LaunchedEffect(safeIndex, segWidthPx) {
+            if (!isDragging) dragOffsetPx = safeIndex * segWidthPx
+        }
+
+        val thumbOffsetPx by animateFloatAsState(
+            targetValue = if (isDragging) dragOffsetPx else safeIndex * segWidthPx,
+            animationSpec = if (isDragging) androidx.compose.animation.core.snap()
+            else spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
             label = "segOffset"
         )
-        val selectedItem = items[selectedIndex.coerceIn(0, items.lastIndex)]
+        val previewIdx = if (isDragging && segWidthPx > 0f) {
+            (dragOffsetPx / segWidthPx).roundToInt().coerceIn(0, items.lastIndex)
+        } else safeIndex
+
+        val selectedItem = items[previewIdx]
         val thumbColor by animateColorAsState(
             targetValue = accentOf?.invoke(selectedItem)
                 ?: if (c.isDark) Color(0xFF48484A) else Color.White,
@@ -110,44 +131,51 @@ fun <T> CupertinoSegmentedControl(
 
         Box(
             modifier = Modifier
-                .offset(x = thumbOffset)
-                .width(segWidth)
-                .height(30.dp)
-                .shadow(if (c.isDark) 0.dp else 2.dp, RoundedCornerShape(15.dp))
-                .clip(RoundedCornerShape(15.dp))
-                .background(thumbColor)
-        )
+                .fillMaxWidth()
+                .draggableTabPointer(
+                    count = items.size,
+                    segWidthPx = segWidthPx,
+                    safeIndex = safeIndex,
+                    onDragStart = { off -> isDragging = true; dragOffsetPx = off },
+                    onDragMove = { off -> dragOffsetPx = off },
+                    onDragCancel = { isDragging = false },
+                    onCommitIndex = { targetIdx ->
+                        if (targetIdx != safeIndex) onSelect(targetIdx)
+                    }
+                )
+        ) {
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(thumbOffsetPx.roundToInt(), 0) }
+                    .width(segWidth)
+                    .height(30.dp)
+                    .shadow(if (c.isDark) 0.dp else 2.dp, RoundedCornerShape(15.dp))
+                    .clip(RoundedCornerShape(15.dp))
+                    .background(thumbColor)
+            )
 
-        Row(modifier = Modifier.fillMaxWidth()) {
-            items.forEachIndexed { idx, item ->
-                val isSel = idx == selectedIndex
-                val txtColor = when {
-                    isSel && accentOf != null -> Color.White
-                    isSel -> c.label
-                    else -> c.secondaryLabel
-                }
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .width(segWidth)
-                        .height(30.dp)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) {
-                            if (idx != selectedIndex) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelect(idx)
-                            }
-                        }
-                ) {
-                    Text(
-                        text = labelOf(item),
-                        color = txtColor,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium,
-                        maxLines = 1
-                    )
+            Row(modifier = Modifier.fillMaxWidth()) {
+                items.forEachIndexed { idx, item ->
+                    val isSel = idx == previewIdx
+                    val txtColor = when {
+                        isSel && accentOf != null -> Color.White
+                        isSel -> c.label
+                        else -> c.secondaryLabel
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .width(segWidth)
+                            .height(30.dp)
+                    ) {
+                        Text(
+                            text = labelOf(item),
+                            color = txtColor,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
@@ -393,8 +421,10 @@ fun CupertinoSheet(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val c = LocalCupertinoColors.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
+        sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         containerColor = c.cardBackground,
         dragHandle = {

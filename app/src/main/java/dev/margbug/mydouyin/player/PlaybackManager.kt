@@ -134,6 +134,9 @@ object PlaybackManager {
         controller.setMediaItem(item)
         controller.playWhenReady = playWhenReady
         controller.prepare()
+        if (playWhenReady) {
+            controller.play()
+        }
     }
 
     fun setSkipHandlers(

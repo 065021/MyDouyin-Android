@@ -35,89 +35,81 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import dev.margbug.mydouyin.core.CoreManager
 import dev.margbug.mydouyin.data.CoreRepository
-import dev.margbug.mydouyin.data.model.HgHotResponse
-import dev.margbug.mydouyin.data.model.HgRankContent
-import dev.margbug.mydouyin.data.model.HgRankItem
 import dev.margbug.mydouyin.data.model.HgSeries
 import dev.margbug.mydouyin.ui.cupertino.CupertinoGlassSurface
 import dev.margbug.mydouyin.ui.cupertino.LiquidGlassSegmentedControl
 import dev.margbug.mydouyin.ui.cupertino.cupertinoPressScale
+import dev.margbug.mydouyin.ui.state.HgTab
+import dev.margbug.mydouyin.ui.state.HongguoSessionState
 import dev.margbug.mydouyin.ui.theme.LocalCupertinoColors
 import kotlinx.coroutines.launch
-
-private enum class HgTab(val label: String) {
-    DISCOVER("推荐"),
-    RANK("排行榜"),
-    SEARCH("搜短剧")
-}
 
 @Composable
 fun HongguoScreen(
     repo: CoreRepository,
+    state: HongguoSessionState,
+    refreshSignal: Int = 0,
     showSubTabs: Boolean = true,
     onOpenSeries: (seriesId: String, initialEpisodeIndex: Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val c = LocalCupertinoColors.current
-    var activeTab by remember { mutableStateOf(HgTab.DISCOVER) }
-    var items by remember { mutableStateOf<List<HgSeries>>(emptyList()) }
-    var cursor by remember { mutableStateOf("") }
-    var hasMore by remember { mutableStateOf(false) }
-    var loading by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    var rankContents by remember { mutableStateOf<List<HgRankContent>>(emptyList()) }
-    var rankContentId by remember { mutableStateOf("") }
-    var rankBoardId by remember { mutableStateOf("") }
-    var rankItems by remember { mutableStateOf<List<HgRankItem>>(emptyList()) }
-    var rankLoading by remember { mutableStateOf(false) }
-
-    var searchQuery by remember { mutableStateOf("") }
-    var searchResults by remember { mutableStateOf<List<HgSeries>>(emptyList()) }
-    var hotSearch by remember { mutableStateOf<HgHotResponse?>(null) }
-    var searchLoading by remember { mutableStateOf(false) }
-
     val scope = rememberCoroutineScope()
 
     fun loadDiscover(reset: Boolean) {
         scope.launch {
-            loading = true
-            error = null
-            val cur = if (reset) "" else cursor
+            state.loading = true
+            state.error = null
+            val cur = if (reset) "" else state.cursor
             runCatching { repo.hgDiscover(cursor = cur) }
                 .onSuccess { res ->
-                    items = if (reset) res.items else items + res.items
-                    cursor = res.cursor
-                    hasMore = res.hasMore
+                    state.items = if (reset) res.items else state.items + res.items
+                    state.cursor = res.cursor
+                    state.hasMore = res.hasMore
+                    state.discoverLoaded = true
+                    if (reset) state.discoverGridState.scrollToItem(0)
                 }
-                .onFailure { error = it.message }
-            loading = false
+                .onFailure { state.error = it.message }
+            state.loading = false
         }
     }
 
-    fun loadRank(content: String = rankContentId, board: String = rankBoardId) {
+    fun loadRank(content: String = state.rankContentId, board: String = state.rankBoardId, scrollTop: Boolean = false) {
         scope.launch {
-            rankLoading = true
+            state.rankLoading = true
             runCatching { repo.hgRank(content = content, board = board) }
                 .onSuccess { res ->
-                    if (res.contents.isNotEmpty()) rankContents = res.contents
-                    rankContentId = res.content
-                    rankBoardId = res.board
-                    rankItems = res.items
+                    if (res.contents.isNotEmpty()) state.rankContents = res.contents
+                    state.rankContentId = res.content
+                    state.rankBoardId = res.board
+                    state.rankItems = res.items
+                    state.rankLoaded = true
+                    if (scrollTop) state.rankListState.scrollToItem(0)
                 }
-            rankLoading = false
+            state.rankLoading = false
         }
     }
 
     LaunchedEffect(Unit) {
-        if (items.isEmpty()) loadDiscover(reset = true)
+        if (!state.discoverLoaded && state.items.isEmpty()) loadDiscover(reset = true)
     }
 
-    LaunchedEffect(activeTab) {
-        if (activeTab == HgTab.RANK && rankItems.isEmpty()) {
+    LaunchedEffect(state.activeTab) {
+        if (state.activeTab == HgTab.RANK && !state.rankLoaded && state.rankItems.isEmpty()) {
             loadRank()
-        } else if (activeTab == HgTab.SEARCH && hotSearch == null) {
-            runCatching { repo.hgHot() }.onSuccess { hotSearch = it }
+        } else if (state.activeTab == HgTab.SEARCH && state.hotSearch == null) {
+            runCatching { repo.hgHot() }.onSuccess { state.hotSearch = it }
+        }
+    }
+
+    LaunchedEffect(refreshSignal) {
+        if (refreshSignal > state.lastRefreshSignal) {
+            state.lastRefreshSignal = refreshSignal
+            when (state.activeTab) {
+                HgTab.DISCOVER -> loadDiscover(reset = true)
+                HgTab.RANK -> loadRank(state.rankContentId, state.rankBoardId, scrollTop = true)
+                HgTab.SEARCH -> runCatching { repo.hgHot() }.onSuccess { state.hotSearch = it }
+            }
         }
     }
 
@@ -131,16 +123,16 @@ fun HongguoScreen(
     val floatingBottomPad = navBottom + 100.dp
 
     Box(modifier = modifier.fillMaxSize().background(c.background)) {
-        when (activeTab) {
+        when (state.activeTab) {
             HgTab.DISCOVER -> {
-                if (loading && items.isEmpty()) {
+                if (state.loading && state.items.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = c.accent)
                     }
-                } else if (error != null && items.isEmpty()) {
+                } else if (state.error != null && state.items.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(error ?: "加载失败", color = c.secondaryLabel, modifier = Modifier.padding(16.dp))
+                            Text(state.error ?: "加载失败", color = c.secondaryLabel, modifier = Modifier.padding(16.dp))
                             Button(
                                 onClick = { loadDiscover(true) },
                                 shape = RoundedCornerShape(16.dp),
@@ -150,6 +142,7 @@ fun HongguoScreen(
                     }
                 } else {
                     LazyVerticalGrid(
+                        state = state.discoverGridState,
                         columns = GridCells.Fixed(2),
                         contentPadding = PaddingValues(
                             start = 14.dp,
@@ -161,10 +154,10 @@ fun HongguoScreen(
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        items(items, key = { it.id }) { s ->
+                        items(state.items, key = { it.id }) { s ->
                             HgSeriesCard(series = s, onClick = { onOpenSeries(s.id, 1) })
                         }
-                        if (hasMore) {
+                        if (state.hasMore) {
                             item {
                                 Button(
                                     onClick = { loadDiscover(false) },
@@ -179,13 +172,13 @@ fun HongguoScreen(
             }
             HgTab.RANK -> {
                 Column(modifier = Modifier.fillMaxSize().padding(top = contentTopPad)) {
-                    if (rankContents.isNotEmpty()) {
+                    if (state.rankContents.isNotEmpty()) {
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
                         ) {
-                            items(rankContents, key = { it.id }) { rc ->
-                                val sel = rc.id == rankContentId
+                            items(state.rankContents, key = { it.id }) { rc ->
+                                val sel = rc.id == state.rankContentId
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(14.dp))
@@ -193,7 +186,7 @@ fun HongguoScreen(
                                         .border(0.5.dp, c.glassBorder, RoundedCornerShape(14.dp))
                                         .clickable {
                                             val firstBoard = rc.boards.firstOrNull()?.id ?: ""
-                                            loadRank(rc.id, firstBoard)
+                                            loadRank(rc.id, firstBoard, scrollTop = true)
                                         }
                                         .padding(horizontal = 12.dp, vertical = 6.dp)
                                 ) {
@@ -202,14 +195,14 @@ fun HongguoScreen(
                             }
                         }
                     }
-                    val currentBoards = rankContents.firstOrNull { it.id == rankContentId }?.boards.orEmpty()
+                    val currentBoards = state.rankContents.firstOrNull { it.id == state.rankContentId }?.boards.orEmpty()
                     if (currentBoards.isNotEmpty()) {
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
                         ) {
                             items(currentBoards, key = { it.id }) { b ->
-                                val sel = b.id == rankBoardId
+                                val sel = b.id == state.rankBoardId
                                 Text(
                                     text = b.name,
                                     color = if (sel) c.accent else c.secondaryLabel,
@@ -217,23 +210,24 @@ fun HongguoScreen(
                                     style = MaterialTheme.typography.labelLarge,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(10.dp))
-                                        .clickable { loadRank(rankContentId, b.id) }
+                                        .clickable { loadRank(state.rankContentId, b.id, scrollTop = true) }
                                         .padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
                             }
                         }
                     }
-                    if (rankLoading) {
+                    if (state.rankLoading) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(color = c.accent)
                         }
                     } else {
                         LazyColumn(
+                            state = state.rankListState,
                             contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = floatingBottomPad),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            items(rankItems, key = { "${it.position}_${it.seriesId}" }) { item ->
+                            items(state.rankItems, key = { "${it.position}_${it.seriesId}" }) { item ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -279,43 +273,44 @@ fun HongguoScreen(
                 fun runSearch(q: String) {
                     val trimmed = q.trim()
                     if (trimmed.isEmpty()) return
-                    searchQuery = trimmed
+                    state.searchQuery = trimmed
                     scope.launch {
-                        searchLoading = true
+                        state.searchLoading = true
                         runCatching { repo.hgSearch(trimmed) }
-                            .onSuccess { searchResults = it.items }
-                        searchLoading = false
+                            .onSuccess { state.searchResults = it.items }
+                        state.searchLoading = false
                     }
                 }
 
                 Column(modifier = Modifier.fillMaxSize().padding(top = contentTopPad)) {
                     OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
+                        value = state.searchQuery,
+                        onValueChange = { state.searchQuery = it },
                         placeholder = { Text("搜索短剧名或演员...") },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         trailingIcon = {
-                            IconButton(onClick = { runSearch(searchQuery) }) {
+                            IconButton(onClick = { runSearch(state.searchQuery) }) {
                                 Icon(Icons.Default.Search, contentDescription = "搜索", tint = c.accent)
                             }
                         },
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)
                     )
 
-                    if (searchLoading) {
+                    if (state.searchLoading) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(color = c.accent)
                         }
-                    } else if (searchResults.isNotEmpty()) {
+                    } else if (state.searchResults.isNotEmpty()) {
                         LazyVerticalGrid(
+                            state = state.searchGridState,
                             columns = GridCells.Fixed(2),
                             contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = floatingBottomPad),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            items(searchResults, key = { it.id }) { s ->
+                            items(state.searchResults, key = { it.id }) { s ->
                                 HgSeriesCard(series = s, onClick = { onOpenSeries(s.id, 1) })
                             }
                         }
@@ -325,7 +320,7 @@ fun HongguoScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            hotSearch?.boards?.forEach { board ->
+                            state.hotSearch?.boards?.forEach { board ->
                                 item {
                                     Text(board.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = c.label)
                                 }
@@ -365,9 +360,9 @@ fun HongguoScreen(
         ) {
             LiquidGlassSegmentedControl(
                 items = HgTab.entries,
-                selectedIndex = activeTab.ordinal,
+                selectedIndex = state.activeTab.ordinal,
                 labelOf = { it.label },
-                onSelect = { activeTab = HgTab.entries[it] },
+                onSelect = { state.activeTab = HgTab.entries[it] },
                 height = 36.dp,
                 modifier = Modifier.width(244.dp)
             )

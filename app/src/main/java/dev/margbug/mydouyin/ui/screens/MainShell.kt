@@ -40,15 +40,16 @@ import dev.margbug.mydouyin.core.CoreManager
 import dev.margbug.mydouyin.core.CoreState
 import dev.margbug.mydouyin.data.CoreRepository
 import dev.margbug.mydouyin.data.SettingsStore
-import dev.margbug.mydouyin.data.model.DyVideo
 import dev.margbug.mydouyin.ui.cupertino.CupertinoTabItem
 import dev.margbug.mydouyin.ui.cupertino.FloatingLiquidGlassBottomBar
 import dev.margbug.mydouyin.ui.cupertino.LiquidGlassSegmentedControl
-import dev.margbug.mydouyin.ui.cupertino.LiquidGlassSurface
 import dev.margbug.mydouyin.ui.cupertino.LocalHazeState
 import dev.margbug.mydouyin.ui.cupertino.LocalLiquidGlassEnabled
 import dev.margbug.mydouyin.ui.cupertino.LocalOnDarkMedia
+import dev.margbug.mydouyin.ui.cupertino.SoftLightSurface
 import dev.margbug.mydouyin.ui.cupertino.cupertinoPressScale
+import dev.margbug.mydouyin.ui.state.AppSessionState
+import dev.margbug.mydouyin.ui.state.DouyinSubTab
 import dev.margbug.mydouyin.ui.theme.AppMode
 import dev.margbug.mydouyin.ui.theme.LocalCupertinoColors
 import dev.margbug.mydouyin.ui.theme.MyDouyinTheme
@@ -74,14 +75,18 @@ fun MainShell(
 ) {
     val coreState by CoreManager.state.collectAsState()
     val settings by settingsStore.settings.collectAsState()
+    val sessionState = remember { AppSessionState() }
+
     var activeMode by remember { mutableStateOf(AppMode.DOUYIN) }
     var rootTab by remember { mutableStateOf(RootTab.HOME) }
     var overlay by remember { mutableStateOf<OverlayRoute>(OverlayRoute.None) }
-    var pinnedDouyinVideo by remember { mutableStateOf<DyVideo?>(null) }
 
     var showSubTabBar by remember { mutableStateOf(true) }
-    var douyinOnFullBleedFeed by remember { mutableStateOf(true) }
     var hasInnerFullScreenOverlay by remember { mutableStateOf(false) }
+
+    var dyRefreshSignal by remember { mutableIntStateOf(0) }
+    var hgRefreshSignal by remember { mutableIntStateOf(0) }
+    var biliRefreshSignal by remember { mutableIntStateOf(0) }
 
     val hazeState = remember { HazeState() }
     val haptic = LocalHapticFeedback.current
@@ -95,15 +100,15 @@ fun MainShell(
     }
 
     LaunchedEffect(activeMode, rootTab) {
-        if (activeMode != AppMode.DOUYIN) {
-            douyinOnFullBleedFeed = false
+        if (rootTab != RootTab.HOME || (activeMode != AppMode.DOUYIN && activeMode != AppMode.BILI)) {
+            hasInnerFullScreenOverlay = false
         }
-        hasInnerFullScreenOverlay = false
     }
 
     MyDouyinTheme(themeMode = settings.themeMode, appMode = activeMode) {
         val c = LocalCupertinoColors.current
-        val isDarkMediaBackdrop = (rootTab == RootTab.HOME && activeMode == AppMode.DOUYIN && douyinOnFullBleedFeed) ||
+        val douyinOnFullBleedFeed = activeMode == AppMode.DOUYIN && sessionState.douyin.activeTab == DouyinSubTab.RECOMMEND
+        val isDarkMediaBackdrop = (rootTab == RootTab.HOME && douyinOnFullBleedFeed) ||
             overlay != OverlayRoute.None ||
             hasInnerFullScreenOverlay
 
@@ -168,7 +173,7 @@ fun MainShell(
                             )
                             OverlayRoute.None -> {
                                 Box(modifier = Modifier.fillMaxSize()) {
-                                    // Full-bleed edge-to-edge backdrop captured by Haze for Liquid Glass refraction
+                                    // Full-bleed edge-to-edge backdrop captured by Haze for OPPO Soft Light refraction
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
@@ -180,18 +185,18 @@ fun MainShell(
                                                     AppMode.DOUYIN -> DouyinScreen(
                                                         repo = repo,
                                                         settings = settings,
-                                                        initialVideo = pinnedDouyinVideo,
-                                                        isScreenActive = true,
+                                                        state = sessionState.douyin,
+                                                        refreshSignal = dyRefreshSignal,
+                                                        isScreenActive = (rootTab == RootTab.HOME && activeMode == AppMode.DOUYIN && overlay == OverlayRoute.None),
                                                         showSubTabs = showSubTabBar,
-                                                        onFullBleedStateChange = { full ->
-                                                            douyinOnFullBleedFeed = full
-                                                        },
                                                         onFullScreenOverlayChange = { inner ->
                                                             hasInnerFullScreenOverlay = inner
                                                         }
                                                     )
                                                     AppMode.HONGGUO -> HongguoScreen(
                                                         repo = repo,
+                                                        state = sessionState.hongguo,
+                                                        refreshSignal = hgRefreshSignal,
                                                         showSubTabs = showSubTabBar,
                                                         onOpenSeries = { sid, ep ->
                                                             overlay = OverlayRoute.HongguoPlayer(sid, ep)
@@ -199,6 +204,8 @@ fun MainShell(
                                                     )
                                                     AppMode.BILI -> BiliScreen(
                                                         repo = repo,
+                                                        state = sessionState.bili,
+                                                        refreshSignal = biliRefreshSignal,
                                                         showSubTabs = showSubTabBar,
                                                         onFullScreenOverlayChange = { inner ->
                                                             hasInnerFullScreenOverlay = inner
@@ -211,8 +218,14 @@ fun MainShell(
                                             }
                                             RootTab.SEARCH -> SearchScreen(
                                                 repo = repo,
+                                                state = sessionState.search,
                                                 onOpenDouyinVideo = { v ->
-                                                    pinnedDouyinVideo = v
+                                                    val current = sessionState.douyin.feedVideos
+                                                    sessionState.douyin.feedVideos = listOf(v) + current.filterNot { it.id == v.id }
+                                                    sessionState.douyin.feedPageIndex = 0
+                                                    sessionState.douyin.activeTab = DouyinSubTab.RECOMMEND
+                                                    sessionState.douyin.selectedGridVideo = null
+                                                    sessionState.douyin.activeLiveRoom = null
                                                     activeMode = AppMode.DOUYIN
                                                     rootTab = RootTab.HOME
                                                 },
@@ -227,6 +240,7 @@ fun MainShell(
                                             )
                                             RootTab.HISTORY -> HistoryScreen(
                                                 repo = repo,
+                                                state = sessionState.history,
                                                 onOpenItem = { item ->
                                                     when (item.src) {
                                                         "hongguo" -> {
@@ -253,7 +267,7 @@ fun MainShell(
                                         }
                                     }
 
-                                    // Floating Liquid Glass Top Mode Bar + Hide/Show Sub-Tab Toggle
+                                    // Floating Soft-Light Top Mode Bar + Hide/Show Sub-Tab Toggle
                                     AnimatedVisibility(
                                         visible = rootTab == RootTab.HOME && !hasInnerFullScreenOverlay,
                                         enter = fadeIn() + slideInVertically { -it },
@@ -283,9 +297,9 @@ fun MainShell(
                                                 onSelect = { activeMode = AppMode.entries[it] },
                                                 modifier = Modifier.weight(1f)
                                             )
-                                            LiquidGlassSurface(
+                                            SoftLightSurface(
                                                 shape = CircleShape,
-                                                blurRadius = 24.dp,
+                                                blurRadius = 28.dp,
                                                 elevation = 10.dp,
                                                 modifier = Modifier
                                                     .size(40.dp)
@@ -311,7 +325,7 @@ fun MainShell(
                                         }
                                     }
 
-                                    // Floating iOS 27 Liquid Glass Bottom Capsule Bar
+                                    // Floating Soft-Light Bottom Capsule Bar (tap/drag; re-tapping 首页 refreshes active home feed)
                                     AnimatedVisibility(
                                         visible = !hasInnerFullScreenOverlay,
                                         enter = fadeIn() + slideInVertically { it },
@@ -328,7 +342,17 @@ fun MainShell(
                                                 CupertinoTabItem("我的", Icons.Default.Person)
                                             ),
                                             selectedIndex = rootTab.ordinal,
-                                            onSelect = { idx -> rootTab = RootTab.entries[idx] }
+                                            onSelect = { idx -> rootTab = RootTab.entries[idx] },
+                                            onReselect = { idx ->
+                                                if (RootTab.entries[idx] == RootTab.HOME) {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    when (activeMode) {
+                                                        AppMode.DOUYIN -> dyRefreshSignal++
+                                                        AppMode.HONGGUO -> hgRefreshSignal++
+                                                        AppMode.BILI -> biliRefreshSignal++
+                                                    }
+                                                }
+                                            }
                                         )
                                     }
                                 }
