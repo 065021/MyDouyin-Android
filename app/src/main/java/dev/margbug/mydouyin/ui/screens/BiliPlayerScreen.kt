@@ -211,7 +211,7 @@ fun BiliPlayerScreen(
                             title = v?.title ?: bvid,
                             artist = v?.author ?: "哔哩哔哩",
                             sourceLabel = "B站",
-                            artworkUrl = if (!v?.cover.isNullOrBlank()) CoreManager.imageUrl("bili", v!!.cover) else ""
+                            artworkUrl = CoreManager.imageUrl("bili", v?.cover).orEmpty()
                         )
                     }
                     ExoVideoPlayer(

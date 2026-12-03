@@ -418,7 +418,7 @@ private fun BiliLiveOverlay(
                     title = room.title,
                     artist = room.uname,
                     sourceLabel = "B站直播",
-                    artworkUrl = CoreManager.imageUrl("bili", room.cover)
+                    artworkUrl = CoreManager.imageUrl("bili", room.cover).orEmpty()
                 ),
                 onError = { err = it },
                 modifier = Modifier.fillMaxSize()

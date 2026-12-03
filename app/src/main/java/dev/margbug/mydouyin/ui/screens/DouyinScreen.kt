@@ -487,7 +487,7 @@ private fun DouyinVideoPage(
                         title = video.desc.ifBlank { "@${video.author}" },
                         artist = "@${video.author}",
                         sourceLabel = "抖音 · 图文配乐",
-                        artworkUrl = CoreManager.imageUrl("dy", video.cover.ifBlank { video.poster })
+                        artworkUrl = CoreManager.imageUrl("dy", video.cover.ifBlank { video.poster }).orEmpty().orEmpty()
                     )
                 }
                 if (proxyUrl != null) {
@@ -512,7 +512,7 @@ private fun DouyinVideoPage(
                     title = video.desc.ifBlank { "@${video.author}" },
                     artist = "@${video.author}",
                     sourceLabel = "抖音",
-                    artworkUrl = CoreManager.imageUrl("dy", video.cover.ifBlank { video.poster })
+                    artworkUrl = CoreManager.imageUrl("dy", video.cover.ifBlank { video.poster }).orEmpty()
                 )
             }
             if (proxyUrl != null) {
@@ -858,7 +858,7 @@ private fun DouyinLivePlayerOverlay(
                     title = room.desc.ifBlank { "${room.author} 直播中" },
                     artist = room.author,
                     sourceLabel = "抖音直播",
-                    artworkUrl = CoreManager.imageUrl("dy", room.cover.ifBlank { room.poster })
+                    artworkUrl = CoreManager.imageUrl("dy", room.cover.ifBlank { room.poster }).orEmpty()
                 ),
                 onError = { err = it },
                 modifier = Modifier.fillMaxSize()

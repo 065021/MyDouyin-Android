@@ -162,7 +162,7 @@ fun HongguoPlayerScreen(
                         title = "${s?.title ?: "红果短剧"}${if (ep != null) " · 第${ep.index}集" else ""}",
                         artist = s?.actors?.firstOrNull().orEmpty().ifBlank { "红果短剧" },
                         sourceLabel = "红果短剧",
-                        artworkUrl = if (!s?.coverUrl.isNullOrBlank()) CoreManager.imageUrl("hg", s!!.coverUrl) else ""
+                        artworkUrl = CoreManager.imageUrl("hg", s?.coverUrl).orEmpty()
                     )
                 }
                 ExoVideoPlayer(
