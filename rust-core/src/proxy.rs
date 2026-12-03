@@ -137,7 +137,7 @@ pub async fn handle_stream_file(
 
     match route {
         RouteKind::Direct { source_url, headers } => {
-            forward_upstream(&st.streams.http, &source_url, headers, &req_headers, Some((&base_url, &id))).await
+            forward_upstream(&st.streams.http, &source_url, &headers, &req_headers, Some((&base_url, &id))).await
         }
         RouteKind::Dash {
             duration_ms,
@@ -154,10 +154,10 @@ pub async fn handle_stream_file(
                 )
                     .into_response()
             }
-            "video" => forward_candidates(&st.streams.http, &video.urls, headers, &req_headers).await,
+            "video" => forward_candidates(&st.streams.http, &video.urls, &headers, &req_headers).await,
             "audio" => {
                 if let Some(a) = audio {
-                    forward_candidates(&st.streams.http, &a.urls, headers, &req_headers).await
+                    forward_candidates(&st.streams.http, &a.urls, &headers, &req_headers).await
                 } else {
                     (StatusCode::NOT_FOUND, "no audio track").into_response()
                 }

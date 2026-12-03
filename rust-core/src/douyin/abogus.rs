@@ -70,7 +70,8 @@ impl Signer {
         plain.extend_from_slice(&js_bytes(&tail_str));
         plain.push(checksum);
 
-        let header = mask_pair(&mut rng, 3, 82, -1, rng.gen_range(0..40));
+        let chrome_band = rng.gen_range(0..40);
+        let header = mask_pair(&mut rng, 3, 82, -1, chrome_band);
         let frame = expand_noise(&mut rng, &plain);
 
         let mut to_seal = Vec::with_capacity(version.len() + frame.len());
