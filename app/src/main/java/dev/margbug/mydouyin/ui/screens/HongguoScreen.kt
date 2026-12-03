@@ -1,5 +1,7 @@
 package dev.margbug.mydouyin.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -28,6 +31,10 @@ import dev.margbug.mydouyin.data.model.HgHotResponse
 import dev.margbug.mydouyin.data.model.HgRankContent
 import dev.margbug.mydouyin.data.model.HgRankItem
 import dev.margbug.mydouyin.data.model.HgSeries
+import dev.margbug.mydouyin.ui.cupertino.CupertinoGlassSurface
+import dev.margbug.mydouyin.ui.cupertino.CupertinoSegmentedControl
+import dev.margbug.mydouyin.ui.cupertino.cupertinoPressScale
+import dev.margbug.mydouyin.ui.theme.LocalCupertinoColors
 import kotlinx.coroutines.launch
 
 private enum class HgTab(val label: String) {
@@ -42,6 +49,7 @@ fun HongguoScreen(
     onOpenSeries: (seriesId: String, initialEpisodeIndex: Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val c = LocalCupertinoColors.current
     var activeTab by remember { mutableStateOf(HgTab.DISCOVER) }
     var items by remember { mutableStateOf<List<HgSeries>>(emptyList()) }
     var cursor by remember { mutableStateOf("") }
@@ -66,8 +74,8 @@ fun HongguoScreen(
         scope.launch {
             loading = true
             error = null
-            val c = if (reset) "" else cursor
-            runCatching { repo.hgDiscover(cursor = c) }
+            val cur = if (reset) "" else cursor
+            runCatching { repo.hgDiscover(cursor = cur) }
                 .onSuccess { res ->
                     items = if (reset) res.items else items + res.items
                     cursor = res.cursor
@@ -104,47 +112,53 @@ fun HongguoScreen(
         }
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+    Column(modifier = modifier.fillMaxSize().background(c.background)) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)
         ) {
-            HgTab.entries.forEach { tab ->
-                FilterChip(
-                    selected = activeTab == tab,
-                    onClick = { activeTab = tab },
-                    label = { Text(tab.label) }
-                )
-            }
+            CupertinoSegmentedControl(
+                items = HgTab.entries,
+                selectedIndex = activeTab.ordinal,
+                labelOf = { it.label },
+                onSelect = { activeTab = HgTab.entries[it] },
+                modifier = Modifier.width(240.dp)
+            )
         }
 
         when (activeTab) {
             HgTab.DISCOVER -> {
                 if (loading && items.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
+                        CircularProgressIndicator(color = c.accent)
                     }
                 } else if (error != null && items.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(error ?: "加载失败", modifier = Modifier.padding(16.dp))
-                            Button(onClick = { loadDiscover(true) }) { Text("重试") }
+                            Text(error ?: "加载失败", color = c.secondaryLabel, modifier = Modifier.padding(16.dp))
+                            Button(
+                                onClick = { loadDiscover(true) },
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = c.accent)
+                            ) { Text("重试") }
                         }
                     }
                 } else {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(2),
-                        contentPadding = PaddingValues(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        contentPadding = PaddingValues(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         items(items, key = { it.id }) { s ->
                             HgSeriesCard(series = s, onClick = { onOpenSeries(s.id, 1) })
                         }
                         if (hasMore) {
                             item {
-                                OutlinedButton(
+                                Button(
                                     onClick = { loadDiscover(false) },
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = c.cardBackground, contentColor = c.systemBlue),
                                     modifier = Modifier.fillMaxWidth()
                                 ) { Text("加载更多短剧") }
                             }
@@ -156,21 +170,23 @@ fun HongguoScreen(
                 if (rankContents.isNotEmpty()) {
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
                     ) {
-                        items(rankContents, key = { it.id }) { c ->
-                            AssistChip(
-                                onClick = {
-                                    val firstBoard = c.boards.firstOrNull()?.id ?: ""
-                                    loadRank(c.id, firstBoard)
-                                },
-                                label = { Text(c.name) },
-                                colors = if (c.id == rankContentId) {
-                                    AssistChipDefaults.assistChipColors(
-                                        containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
-                                    )
-                                } else AssistChipDefaults.assistChipColors()
-                            )
+                        items(rankContents, key = { it.id }) { rc ->
+                            val sel = rc.id == rankContentId
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (sel) c.accent else c.cardBackground)
+                                    .border(0.5.dp, c.glassBorder, RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        val firstBoard = rc.boards.firstOrNull()?.id ?: ""
+                                        loadRank(rc.id, firstBoard)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text(rc.name, color = if (sel) Color.White else c.label, style = MaterialTheme.typography.labelLarge)
+                            }
                         }
                     }
                 }
@@ -178,33 +194,42 @@ fun HongguoScreen(
                 if (currentBoards.isNotEmpty()) {
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
                     ) {
                         items(currentBoards, key = { it.id }) { b ->
-                            FilterChip(
-                                selected = b.id == rankBoardId,
-                                onClick = { loadRank(rankContentId, b.id) },
-                                label = { Text(b.name) }
+                            val sel = b.id == rankBoardId
+                            Text(
+                                text = b.name,
+                                color = if (sel) c.accent else c.secondaryLabel,
+                                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { loadRank(rankContentId, b.id) }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
                     }
                 }
                 if (rankLoading) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
+                        CircularProgressIndicator(color = c.accent)
                     }
                 } else {
                     LazyColumn(
-                        contentPadding = PaddingValues(12.dp),
+                        contentPadding = PaddingValues(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(rankItems, key = { "${it.position}_${it.seriesId}" }) { item ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .cupertinoPressScale()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(c.cardBackground)
+                                    .border(0.5.dp, c.glassBorder, RoundedCornerShape(14.dp))
                                     .clickable { onOpenSeries(item.seriesId, 1) }
-                                    .padding(6.dp),
+                                    .padding(10.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -212,23 +237,23 @@ fun HongguoScreen(
                                     text = "${item.position}",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (item.position <= 3) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (item.position <= 3) c.accent else c.secondaryLabel,
                                     modifier = Modifier.width(26.dp)
                                 )
                                 AsyncImage(
                                     model = CoreManager.imageUrl("hg", item.coverUrl),
                                     contentDescription = item.title,
                                     contentScale = ContentScale.Crop,
-                                    modifier = Modifier.size(width = 68.dp, height = 92.dp).clip(RoundedCornerShape(8.dp))
+                                    modifier = Modifier.size(width = 66.dp, height = 92.dp).clip(RoundedCornerShape(10.dp))
                                 )
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(item.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(item.title, fontWeight = FontWeight.SemiBold, color = c.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     if (item.intro.isNotBlank()) {
-                                        Text(item.intro, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text(item.intro, style = MaterialTheme.typography.bodySmall, color = c.secondaryLabel, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     }
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        if (item.score.isNotBlank()) Text("${item.score}分", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
-                                        if (item.episodeCount > 0) Text("${item.episodeCount}集", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        if (item.score.isNotBlank()) Text("${item.score}分", color = c.accent, style = MaterialTheme.typography.labelSmall)
+                                        if (item.episodeCount > 0) Text("${item.episodeCount}集", style = MaterialTheme.typography.labelSmall, color = c.secondaryLabel)
                                     }
                                 }
                             }
@@ -252,26 +277,27 @@ fun HongguoScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("输入短剧名称或演员...") },
+                    placeholder = { Text("搜索短剧名或演员...") },
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
                     trailingIcon = {
                         IconButton(onClick = { runSearch(searchQuery) }) {
-                            Icon(Icons.Default.Search, contentDescription = "搜索")
+                            Icon(Icons.Default.Search, contentDescription = "搜索", tint = c.accent)
                         }
                     },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)
                 )
 
                 if (searchLoading) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
+                        CircularProgressIndicator(color = c.accent)
                     }
                 } else if (searchResults.isNotEmpty()) {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(2),
-                        contentPadding = PaddingValues(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        contentPadding = PaddingValues(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         items(searchResults, key = { it.id }) { s ->
                             HgSeriesCard(series = s, onClick = { onOpenSeries(s.id, 1) })
@@ -279,27 +305,28 @@ fun HongguoScreen(
                     }
                 } else {
                     LazyColumn(
-                        contentPadding = PaddingValues(12.dp),
+                        contentPadding = PaddingValues(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         hotSearch?.boards?.forEach { board ->
                             item {
-                                Text(board.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text(board.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = c.label)
                             }
                             items(board.items.take(10)) { hit ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
                                         .clickable {
                                             if (hit.seriesId.isNotBlank()) onOpenSeries(hit.seriesId, 1)
                                             else runSearch(hit.word)
                                         }
-                                        .padding(vertical = 6.dp),
+                                        .padding(horizontal = 6.dp, vertical = 8.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Text(hit.word, style = MaterialTheme.typography.bodyMedium)
+                                    Text(hit.word, style = MaterialTheme.typography.bodyMedium, color = c.label)
                                     if (hit.score.isNotBlank()) {
-                                        Text(hit.score, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(hit.score, style = MaterialTheme.typography.labelSmall, color = c.secondaryLabel)
                                     }
                                 }
                             }
@@ -316,52 +343,56 @@ fun HgSeriesCard(
     series: HgSeries,
     onClick: () -> Unit
 ) {
-    Card(
-        onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    val c = LocalCupertinoColors.current
+    Column(
+        modifier = Modifier
+            .cupertinoPressScale()
+            .shadow(if (c.isDark) 0.dp else 5.dp, RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(16.dp))
+            .background(c.cardBackground)
+            .border(0.5.dp, c.glassBorder, RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
     ) {
-        Column {
-            Box(modifier = Modifier.fillMaxWidth().aspectRatio(0.72f)) {
-                AsyncImage(
-                    model = CoreManager.imageUrl("hg", series.coverUrl),
-                    contentDescription = series.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-                if (series.score.isNotBlank()) {
-                    Surface(
-                        color = Color.Black.copy(alpha = 0.65f),
-                        shape = RoundedCornerShape(6.dp),
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp)
-                    ) {
-                        Text(
-                            text = "${series.score}分",
-                            color = Color(0xFFFFB74D),
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-            }
-            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    text = series.title,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    fontWeight = FontWeight.SemiBold,
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                val sub = listOf(series.category, series.displayStatus).filter { it.isNotBlank() }.joinToString(" · ")
-                if (sub.isNotBlank()) {
+        Box(modifier = Modifier.fillMaxWidth().aspectRatio(0.68f)) {
+            AsyncImage(
+                model = CoreManager.imageUrl("hg", series.coverUrl),
+                contentDescription = series.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            if (series.score.isNotBlank()) {
+                CupertinoGlassSurface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color.Black.copy(alpha = 0.55f),
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
+                ) {
                     Text(
-                        text = sub,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        text = "${series.score}分",
+                        color = Color(0xFFFFB74D),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                     )
                 }
+            }
+        }
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                text = series.title,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.bodyMedium,
+                color = c.label
+            )
+            val sub = listOf(series.category, series.displayStatus).filter { it.isNotBlank() }.joinToString(" · ")
+            if (sub.isNotBlank()) {
+                Text(
+                    text = sub,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = c.secondaryLabel
+                )
             }
         }
     }

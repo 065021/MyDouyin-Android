@@ -3,6 +3,7 @@ package dev.margbug.mydouyin.ui.screens
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,8 +20,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -34,6 +37,9 @@ import dev.margbug.mydouyin.data.AppSettings
 import dev.margbug.mydouyin.data.CoreRepository
 import dev.margbug.mydouyin.data.model.*
 import dev.margbug.mydouyin.ui.components.*
+import dev.margbug.mydouyin.ui.cupertino.CupertinoGlassSurface
+import dev.margbug.mydouyin.ui.cupertino.cupertinoPressScale
+import dev.margbug.mydouyin.ui.theme.LocalCupertinoColors
 import kotlinx.coroutines.launch
 
 @Composable
@@ -45,9 +51,12 @@ fun BiliPlayerScreen(
     onOpenVideo: (bvid: String, cid: Long) -> Unit,
     onBack: () -> Unit
 ) {
+    val c = LocalCupertinoColors.current
+    val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
     val activity = context as? Activity
     val scope = rememberCoroutineScope()
+    val clock = remember(initialBvid) { PlaybackClock() }
 
     var bvid by remember(initialBvid) { mutableStateOf(initialBvid) }
     var detail by remember { mutableStateOf<BiliDetailResponse?>(null) }
@@ -162,16 +171,16 @@ fun BiliPlayerScreen(
             }
     }
 
+    val containerMod = if (fullscreen) {
+        Modifier.fillMaxSize().background(Color.Black)
+    } else {
+        Modifier.fillMaxSize().background(c.background).systemBarsPadding()
+    }
+
     val playerModifier = if (fullscreen) {
         Modifier.fillMaxSize()
     } else {
         Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-    }
-
-    val containerMod = if (fullscreen) {
-        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
-    } else {
-        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).systemBarsPadding()
     }
 
     Column(modifier = containerMod) {
@@ -188,6 +197,7 @@ fun BiliPlayerScreen(
                     speed = speed,
                     repeatMode = Player.REPEAT_MODE_OFF,
                     seekToMs = seekToMs,
+                    playbackClock = clock,
                     onPositionUpdate = { p, d ->
                         posMs = p
                         if (d > 0) durMs = d
@@ -197,111 +207,131 @@ fun BiliPlayerScreen(
                     modifier = Modifier.fillMaxSize()
                 )
             }
+
             DanmakuOverlay(
                 items = danmakuList,
-                positionMs = posMs,
+                clock = clock,
                 enabled = showDanmaku,
-                opacity = settings.danmakuOpacity
+                opacity = settings.danmakuOpacity,
+                speedFactor = settings.danmakuSpeed,
+                fontScale = settings.danmakuFontScale,
+                areaRatio = settings.danmakuAreaRatio
             )
 
             if (loading) {
-                CircularProgressIndicator(color = Color.White, modifier = Modifier.align(Alignment.Center))
+                CircularProgressIndicator(color = c.accent, modifier = Modifier.align(Alignment.Center))
             }
             if (error != null) {
                 Text(
                     error ?: "",
-                    color = Color(0xFFFF8A80),
+                    color = Color(0xFFFF6961),
                     modifier = Modifier.align(Alignment.Center).padding(16.dp)
                 )
             }
 
             if (showControls) {
+                // AVPlayer-style top frosted bar
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.45f))
-                        .padding(horizontal = 4.dp)
+                        .background(Color.Black.copy(alpha = 0.42f))
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
                 ) {
                     IconButton(onClick = {
                         if (fullscreen) setFullscreenMode(false) else onBack()
                     }) {
-                        Icon(Icons.Default.ArrowBackIosNew, contentDescription = "返回", tint = Color.White)
+                        Icon(Icons.Default.ArrowBackIosNew, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(18.dp))
                     }
                     Text(
                         text = detail?.video?.title.orEmpty(),
                         color = Color.White,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.weight(1f)
                     )
                     if (qualities.isNotEmpty()) {
-                        TextButton(onClick = {
-                            val idx = qualities.indexOfFirst { it.qn == currentQn }
-                            val next = qualities[(idx + 1) % qualities.size]
-                            loadPart(bvid, currentCid, next.qn)
-                        }) {
-                            Text(qualityLabel.ifBlank { "画质" }, color = Color.White)
+                        CupertinoGlassSurface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color.White.copy(alpha = 0.16f),
+                            modifier = Modifier
+                                .padding(end = 6.dp)
+                                .clickable {
+                                    val idx = qualities.indexOfFirst { it.qn == currentQn }
+                                    val next = qualities[(idx + 1) % qualities.size]
+                                    loadPart(bvid, currentCid, next.qn)
+                                }
+                        ) {
+                            Text(
+                                text = qualityLabel.ifBlank { "画质" },
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
                         }
                     }
                 }
 
-                Column(
+                // AVPlayer-style frosted bottom dock
+                CupertinoGlassSurface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.Black.copy(alpha = 0.56f),
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.55f))
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .padding(8.dp)
                 ) {
-                    if (durMs > 0) {
-                        Slider(
-                            value = (posMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f),
-                            onValueChange = { frac ->
-                                seekToMs = (frac * durMs).toLong()
-                            },
-                            modifier = Modifier.fillMaxWidth().height(24.dp)
-                        )
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { isPlaying = !isPlaying }) {
-                                Icon(
-                                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                    contentDescription = null,
-                                    tint = Color.White
-                                )
-                            }
-                            Text(
-                                text = "${formatDuration(posMs)} / ${formatDuration(durMs)}",
-                                color = Color.White,
-                                style = MaterialTheme.typography.labelSmall
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                        if (durMs > 0) {
+                            Slider(
+                                value = (posMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f),
+                                onValueChange = { frac -> seekToMs = (frac * durMs).toLong() },
+                                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = c.accent),
+                                modifier = Modifier.fillMaxWidth().height(22.dp)
                             )
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = { showDanmaku = !showDanmaku }) {
-                                Text(if (showDanmaku) "弹幕" else "关弹幕", color = Color.White)
-                            }
-                            TextButton(onClick = {
-                                speed = when (speed) {
-                                    1.0f -> 1.25f
-                                    1.25f -> 1.5f
-                                    1.5f -> 2.0f
-                                    else -> 1.0f
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = { isPlaying = !isPlaying }, modifier = Modifier.size(32.dp)) {
+                                    Icon(
+                                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                        contentDescription = null,
+                                        tint = Color.White
+                                    )
                                 }
-                            }) {
-                                Text("${speed}x", color = Color.White)
-                            }
-                            IconButton(onClick = { setFullscreenMode(!fullscreen) }) {
-                                Icon(
-                                    imageVector = if (fullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                                    contentDescription = "全屏",
-                                    tint = Color.White
+                                Text(
+                                    text = "${formatDuration(posMs)} / ${formatDuration(durMs)}",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.labelSmall
                                 )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = { showDanmaku = !showDanmaku }) {
+                                    Text(if (showDanmaku) "弹幕" else "关弹幕", color = if (showDanmaku) c.accent else Color.White)
+                                }
+                                TextButton(onClick = {
+                                    speed = when (speed) {
+                                        1.0f -> 1.25f
+                                        1.25f -> 1.5f
+                                        1.5f -> 2.0f
+                                        else -> 1.0f
+                                    }
+                                }) {
+                                    Text("${speed}x", color = Color.White)
+                                }
+                                IconButton(onClick = { setFullscreenMode(!fullscreen) }, modifier = Modifier.size(32.dp)) {
+                                    Icon(
+                                        imageVector = if (fullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                                        contentDescription = "全屏",
+                                        tint = Color.White
+                                    )
+                                }
                             }
                         }
                     }
@@ -318,8 +348,8 @@ fun BiliPlayerScreen(
                     modifier = Modifier.weight(1f)
                 ) {
                     item {
-                        Text(d.video.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(6.dp))
+                        Text(d.video.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = c.label)
+                        Spacer(Modifier.height(8.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -328,60 +358,69 @@ fun BiliPlayerScreen(
                                 model = CoreManager.imageUrl("bili", d.video.avatar),
                                 contentDescription = null,
                                 contentScale = ContentScale.Crop,
-                                modifier = Modifier.size(34.dp).clip(CircleShape)
+                                modifier = Modifier.size(36.dp).clip(CircleShape)
                             )
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(d.video.author, fontWeight = FontWeight.Medium)
+                                Text(d.video.author, fontWeight = FontWeight.SemiBold, color = c.label)
                                 Text(
                                     "${formatCount(d.video.view)}播放 · ${formatCount(d.video.danmaku)}弹幕",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = c.secondaryLabel
                                 )
                             }
                         }
                         if (d.video.desc.isNotBlank()) {
-                            Spacer(Modifier.height(6.dp))
+                            Spacer(Modifier.height(8.dp))
                             Text(
                                 text = d.video.desc,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = c.secondaryLabel,
                                 maxLines = 3,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                         toastMsg?.let { msg ->
                             Spacer(Modifier.height(4.dp))
-                            Text(msg, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+                            Text(msg, color = c.accent, style = MaterialTheme.typography.labelMedium)
                         }
                     }
 
                     item {
                         Row(
-                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            AssistChip(
+                            CupertinoInteractPill(
+                                label = if (relation.liked) "已赞" else "赞 ${formatCount(d.video.like)}",
+                                active = relation.liked,
                                 onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     scope.launch {
                                         runCatching { repo.biliInteract("like", bvid, !relation.liked) }
                                             .onSuccess { relation = it.relation }
                                             .onFailure { toastMsg = it.message }
                                     }
                                 },
-                                label = { Text(if (relation.liked) "已点赞" else "点赞 ${formatCount(d.video.like)}") }
+                                modifier = Modifier.weight(1f)
                             )
-                            AssistChip(
+                            CupertinoInteractPill(
+                                label = "投币 ${relation.coins}",
+                                active = relation.coins > 0,
                                 onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     scope.launch {
                                         runCatching { repo.biliInteract("coin", bvid) }
                                             .onSuccess { relation = it.relation }
                                             .onFailure { toastMsg = it.message }
                                     }
                                 },
-                                label = { Text("投币 ${relation.coins}") }
+                                modifier = Modifier.weight(1f)
                             )
-                            AssistChip(
+                            CupertinoInteractPill(
+                                label = "三连",
+                                active = relation.liked && relation.coins > 0 && relation.favorited,
                                 onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     scope.launch {
                                         runCatching { repo.biliInteract("triple", bvid) }
                                             .onSuccess {
@@ -391,27 +430,34 @@ fun BiliPlayerScreen(
                                             .onFailure { toastMsg = it.message }
                                     }
                                 },
-                                label = { Text("三连") }
+                                modifier = Modifier.weight(1f)
                             )
-                            AssistChip(
+                            CupertinoInteractPill(
+                                label = "评论 ${formatCount(d.video.reply)}",
+                                active = false,
                                 onClick = { showComments = true },
-                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.Comment, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                label = { Text("评论 ${formatCount(d.video.reply)}") }
+                                modifier = Modifier.weight(1.2f)
                             )
                         }
                     }
 
                     if (d.pages.size > 1) {
                         item {
-                            Text("分P选集 (${d.pages.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text("分P选集 (${d.pages.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = c.label)
                             Spacer(Modifier.height(6.dp))
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 items(d.pages, key = { it.cid }) { p ->
-                                    FilterChip(
-                                        selected = p.cid == currentCid,
-                                        onClick = { loadPart(bvid, p.cid, currentQn) },
-                                        label = { Text("P${p.index} ${p.part}", maxLines = 1) }
-                                    )
+                                    val sel = p.cid == currentCid
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (sel) c.accent else c.cardBackground)
+                                            .border(0.5.dp, c.glassBorder, RoundedCornerShape(12.dp))
+                                            .clickable { loadPart(bvid, p.cid, currentQn) }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    ) {
+                                        Text("P${p.index} ${p.part}", color = if (sel) Color.White else c.label, maxLines = 1, style = MaterialTheme.typography.labelLarge)
+                                    }
                                 }
                             }
                         }
@@ -420,18 +466,24 @@ fun BiliPlayerScreen(
                     d.season?.let { season ->
                         if (season.episodes.isNotEmpty()) {
                             item {
-                                Text("合集 · ${season.title}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                Text("合集 · ${season.title}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = c.label)
                                 Spacer(Modifier.height(6.dp))
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     items(season.episodes, key = { it.cid }) { ep ->
-                                        FilterChip(
-                                            selected = ep.bvid == bvid,
-                                            onClick = {
-                                                bvid = ep.bvid
-                                                onOpenVideo(ep.bvid, ep.cid)
-                                            },
-                                            label = { Text(ep.title, maxLines = 1) }
-                                        )
+                                        val sel = ep.bvid == bvid
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(if (sel) c.accent else c.cardBackground)
+                                                .border(0.5.dp, c.glassBorder, RoundedCornerShape(12.dp))
+                                                .clickable {
+                                                    bvid = ep.bvid
+                                                    onOpenVideo(ep.bvid, ep.cid)
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                        ) {
+                                            Text(ep.title, color = if (sel) Color.White else c.label, maxLines = 1, style = MaterialTheme.typography.labelLarge)
+                                        }
                                     }
                                 }
                             }
@@ -440,29 +492,32 @@ fun BiliPlayerScreen(
 
                     if (d.related.isNotEmpty()) {
                         item {
-                            Text("相关推荐", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text("相关推荐", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = c.label)
                         }
                         items(d.related, key = { "${it.bvid}_${it.aid}" }) { rel ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .cupertinoPressScale()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(c.cardBackground)
+                                    .border(0.5.dp, c.glassBorder, RoundedCornerShape(12.dp))
                                     .clickable {
                                         bvid = rel.bvid
                                         onOpenVideo(rel.bvid, rel.cid)
                                     }
-                                    .padding(4.dp),
+                                    .padding(8.dp),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 AsyncImage(
                                     model = CoreManager.imageUrl("bili", rel.cover),
                                     contentDescription = rel.title,
                                     contentScale = ContentScale.Crop,
-                                    modifier = Modifier.size(width = 128.dp, height = 78.dp).clip(RoundedCornerShape(8.dp))
+                                    modifier = Modifier.size(width = 126.dp, height = 76.dp).clip(RoundedCornerShape(8.dp))
                                 )
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(rel.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-                                    Text("${rel.author} · ${formatCount(rel.view)}播放", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(rel.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = c.label)
+                                    Text("${rel.author} · ${formatCount(rel.view)}播放", style = MaterialTheme.typography.labelSmall, color = c.secondaryLabel)
                                 }
                             }
                         }
@@ -479,8 +534,36 @@ fun BiliPlayerScreen(
             imageSrc = "bili",
             loadInitial = { repo.biliComments(aid, "", 0) },
             loadMore = { prev -> repo.biliComments(aid, prev.nextOffset, 0) },
-            loadReplies = { c -> repo.biliReplies(aid, c.rpid, 1) },
+            loadReplies = { cm -> repo.biliReplies(aid, cm.rpid, 1) },
             onDismiss = { showComments = false }
+        )
+    }
+}
+
+@Composable
+private fun CupertinoInteractPill(
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val c = LocalCupertinoColors.current
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .cupertinoPressScale()
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (active) c.accent.copy(alpha = 0.16f) else c.cardBackground)
+            .border(0.5.dp, if (active) c.accent else c.glassBorder, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 9.dp)
+    ) {
+        Text(
+            text = label,
+            color = if (active) c.accent else c.label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
         )
     }
 }

@@ -1,6 +1,8 @@
 package dev.margbug.mydouyin.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -14,6 +16,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -29,13 +33,17 @@ import dev.margbug.mydouyin.data.model.BiliVideo
 import dev.margbug.mydouyin.ui.components.ExoVideoPlayer
 import dev.margbug.mydouyin.ui.components.formatCount
 import dev.margbug.mydouyin.ui.components.formatDuration
+import dev.margbug.mydouyin.ui.cupertino.CupertinoGlassSurface
+import dev.margbug.mydouyin.ui.cupertino.CupertinoSegmentedControl
+import dev.margbug.mydouyin.ui.cupertino.cupertinoPressScale
+import dev.margbug.mydouyin.ui.theme.LocalCupertinoColors
 import kotlinx.coroutines.launch
 
 private enum class BiliSubTab(val label: String) {
     RECOMMEND("推荐"),
     REGION("分区"),
     POPULAR("热门"),
-    RANK("排行榜"),
+    RANK("排行"),
     LIVE("直播")
 }
 
@@ -45,6 +53,7 @@ fun BiliScreen(
     onOpenVideo: (bvid: String, cid: Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val c = LocalCupertinoColors.current
     val scope = rememberCoroutineScope()
     var activeTab by remember { mutableStateOf(BiliSubTab.RECOMMEND) }
     var homePartitions by remember { mutableStateOf<List<BiliPartition>>(emptyList()) }
@@ -115,69 +124,81 @@ fun BiliScreen(
         return
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+    Column(modifier = modifier.fillMaxSize().background(c.background)) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
-            items(BiliSubTab.entries) { tab ->
-                FilterChip(
-                    selected = activeTab == tab,
-                    onClick = { activeTab = tab },
-                    label = { Text(tab.label) }
-                )
-            }
+            CupertinoSegmentedControl(
+                items = BiliSubTab.entries,
+                selectedIndex = activeTab.ordinal,
+                labelOf = { it.label },
+                onSelect = { activeTab = BiliSubTab.entries[it] },
+                modifier = Modifier.fillMaxWidth()
+            )
         }
 
         if (activeTab == BiliSubTab.REGION && homePartitions.isNotEmpty()) {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp)
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
             ) {
                 items(homePartitions, key = { it.id }) { p ->
-                    AssistChip(
-                        onClick = { selectedRegionTid = p.id },
-                        label = { Text(p.name) },
-                        colors = if (p.id == selectedRegionTid) {
-                            AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f))
-                        } else AssistChipDefaults.assistChipColors()
-                    )
+                    val sel = p.id == selectedRegionTid
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (sel) c.accent else c.cardBackground)
+                            .border(0.5.dp, c.glassBorder, RoundedCornerShape(14.dp))
+                            .clickable { selectedRegionTid = p.id }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(p.name, color = if (sel) Color.White else c.label, style = MaterialTheme.typography.labelLarge)
+                    }
                 }
             }
         } else if (activeTab == BiliSubTab.RANK && rankPartitions.isNotEmpty()) {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp)
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
             ) {
                 items(rankPartitions, key = { it.id }) { p ->
-                    AssistChip(
-                        onClick = { selectedRankRid = p.id },
-                        label = { Text(p.name) },
-                        colors = if (p.id == selectedRankRid) {
-                            AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f))
-                        } else AssistChipDefaults.assistChipColors()
-                    )
+                    val sel = p.id == selectedRankRid
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (sel) c.accent else c.cardBackground)
+                            .border(0.5.dp, c.glassBorder, RoundedCornerShape(14.dp))
+                            .clickable { selectedRankRid = p.id }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(p.name, color = if (sel) Color.White else c.label, style = MaterialTheme.typography.labelLarge)
+                    }
                 }
             }
         }
 
         if (loading && videos.isEmpty() && liveRooms.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
+                CircularProgressIndicator(color = c.accent)
             }
         } else if (error != null && videos.isEmpty() && liveRooms.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(error ?: "加载失败", modifier = Modifier.padding(16.dp))
-                    Button(onClick = { loadData(true) }) { Text("重试") }
+                    Text(error ?: "加载失败", color = c.secondaryLabel, modifier = Modifier.padding(16.dp))
+                    Button(
+                        onClick = { loadData(true) },
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = c.accent)
+                    ) { Text("重试") }
                 }
             }
         } else if (activeTab == BiliSubTab.LIVE) {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
-                contentPadding = PaddingValues(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = PaddingValues(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(liveRooms, key = { it.roomId }) { rm ->
                     BiliLiveCard(room = rm, onClick = { activeLiveRoom = rm })
@@ -186,17 +207,19 @@ fun BiliScreen(
         } else {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
-                contentPadding = PaddingValues(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = PaddingValues(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(videos, key = { "${it.bvid}_${it.aid}" }) { v ->
                     BiliVideoCard(video = v, onClick = { onOpenVideo(v.bvid, v.cid) })
                 }
                 if (activeTab != BiliSubTab.RANK && videos.isNotEmpty()) {
                     item {
-                        OutlinedButton(
+                        Button(
                             onClick = { loadData(false) },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = c.cardBackground, contentColor = c.systemBlue),
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("加载更多") }
                     }
@@ -211,60 +234,64 @@ fun BiliVideoCard(
     video: BiliVideo,
     onClick: () -> Unit
 ) {
-    Card(
-        onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    val c = LocalCupertinoColors.current
+    Column(
+        modifier = Modifier
+            .cupertinoPressScale()
+            .shadow(if (c.isDark) 0.dp else 4.dp, RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(14.dp))
+            .background(c.cardBackground)
+            .border(0.5.dp, c.glassBorder, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
     ) {
-        Column {
-            Box(modifier = Modifier.fillMaxWidth().aspectRatio(1.6f)) {
-                AsyncImage(
-                    model = CoreManager.imageUrl("bili", video.cover),
-                    contentDescription = video.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-                if (video.durationMs > 0) {
-                    Surface(
-                        color = Color.Black.copy(alpha = 0.68f),
-                        shape = RoundedCornerShape(4.dp),
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp)
-                    ) {
-                        Text(
-                            text = formatDuration(video.durationMs),
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-            }
-            Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = video.title,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Medium
-                )
-                Row(
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
+        Box(modifier = Modifier.fillMaxWidth().aspectRatio(1.6f)) {
+            AsyncImage(
+                model = CoreManager.imageUrl("bili", video.cover),
+                contentDescription = video.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            if (video.durationMs > 0) {
+                CupertinoGlassSurface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = Color.Black.copy(alpha = 0.58f),
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp)
                 ) {
                     Text(
-                        text = video.author,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        text = formatDuration(video.durationMs),
+                        color = Color.White,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = formatCount(video.view),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
+            }
+        }
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = video.title,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                color = c.label
+            )
+            Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = video.author,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = c.secondaryLabel,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = formatCount(video.view),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = c.secondaryLabel
+                )
             }
         }
     }
@@ -275,36 +302,39 @@ private fun BiliLiveCard(
     room: BiliLiveRoom,
     onClick: () -> Unit
 ) {
-    Card(
-        onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    val c = LocalCupertinoColors.current
+    Column(
+        modifier = Modifier
+            .cupertinoPressScale()
+            .shadow(if (c.isDark) 0.dp else 4.dp, RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(14.dp))
+            .background(c.cardBackground)
+            .border(0.5.dp, c.glassBorder, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
     ) {
-        Column {
-            Box(modifier = Modifier.fillMaxWidth().aspectRatio(1.6f)) {
-                AsyncImage(
-                    model = CoreManager.imageUrl("bili", room.cover),
-                    contentDescription = room.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+        Box(modifier = Modifier.fillMaxWidth().aspectRatio(1.6f)) {
+            AsyncImage(
+                model = CoreManager.imageUrl("bili", room.cover),
+                contentDescription = room.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            CupertinoGlassSurface(
+                shape = RoundedCornerShape(6.dp),
+                color = c.accent.copy(alpha = 0.88f),
+                modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
+            ) {
+                Text(
+                    text = room.areaName.ifBlank { "直播" },
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                 )
-                Surface(
-                    color = MaterialTheme.colorScheme.primary,
-                    shape = RoundedCornerShape(4.dp),
-                    modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
-                ) {
-                    Text(
-                        text = room.areaName.ifBlank { "直播" },
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                    )
-                }
             }
-            Column(modifier = Modifier.padding(8.dp)) {
-                Text(room.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-                Text("${room.uname} · ${formatCount(room.online)}人气", maxLines = 1, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+        }
+        Column(modifier = Modifier.padding(10.dp)) {
+            Text(room.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = c.label)
+            Text("${room.uname} · ${formatCount(room.online)}人气", maxLines = 1, style = MaterialTheme.typography.labelSmall, color = c.secondaryLabel)
         }
     }
 }
@@ -355,6 +385,7 @@ private fun BiliLiveOverlay(
                 .align(Alignment.TopStart)
                 .fillMaxWidth()
                 .background(Color.Black.copy(alpha = 0.5f))
+                .statusBarsPadding()
                 .padding(8.dp)
         ) {
             IconButton(onClick = onClose) {
@@ -366,7 +397,7 @@ private fun BiliLiveOverlay(
             }
         }
         if (err != null) {
-            Text(err ?: "", color = Color(0xFFFF8A80), modifier = Modifier.align(Alignment.Center).padding(24.dp))
+            Text(err ?: "", color = Color(0xFFFF6961), modifier = Modifier.align(Alignment.Center).padding(24.dp))
         }
     }
 }

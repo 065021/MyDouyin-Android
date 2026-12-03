@@ -1,13 +1,22 @@
 package dev.margbug.mydouyin.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -20,9 +29,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -34,17 +48,20 @@ import dev.margbug.mydouyin.data.AppSettings
 import dev.margbug.mydouyin.data.CoreRepository
 import dev.margbug.mydouyin.data.model.DanmakuItem
 import dev.margbug.mydouyin.data.model.DyTab
-import dev.margbug.mydouyin.data.model.DyUser
 import dev.margbug.mydouyin.data.model.DyVideo
 import dev.margbug.mydouyin.data.model.HubHistoryItem
 import dev.margbug.mydouyin.ui.components.*
+import dev.margbug.mydouyin.ui.cupertino.CupertinoGlassSurface
+import dev.margbug.mydouyin.ui.cupertino.CupertinoSegmentedControl
+import dev.margbug.mydouyin.ui.cupertino.cupertinoPressScale
+import dev.margbug.mydouyin.ui.theme.LocalCupertinoColors
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private enum class DouyinSubTab(val label: String) {
     RECOMMEND("推荐"),
     PICKS("精选"),
-    LIVE("直播"),
-    MINE("我的")
+    LIVE("直播")
 }
 
 @Composable
@@ -52,9 +69,10 @@ fun DouyinScreen(
     repo: CoreRepository,
     settings: AppSettings,
     initialVideo: DyVideo? = null,
-    onOpenLogin: () -> Unit,
+    isScreenActive: Boolean = true,
     modifier: Modifier = Modifier
 ) {
+    val c = LocalCupertinoColors.current
     var activeTab by remember { mutableStateOf(DouyinSubTab.RECOMMEND) }
     var feedVideos by remember(initialVideo) {
         mutableStateOf(if (initialVideo != null) listOf(initialVideo) else emptyList())
@@ -72,7 +90,6 @@ fun DouyinScreen(
     var activeLiveRoom by remember { mutableStateOf<DyVideo?>(null) }
 
     var selectedGridVideo by remember { mutableStateOf<DyVideo?>(null) }
-
     val scope = rememberCoroutineScope()
 
     fun loadMoreFeed() {
@@ -139,6 +156,7 @@ fun DouyinScreen(
                     videos = feedVideos,
                     loading = feedLoading,
                     error = feedError,
+                    isScreenActive = isScreenActive,
                     onNeedMore = { loadMoreFeed() },
                     onRefresh = {
                         feedVideos = emptyList()
@@ -147,41 +165,51 @@ fun DouyinScreen(
                 )
             }
             DouyinSubTab.PICKS -> {
-                Column(modifier = Modifier.fillMaxSize().padding(top = 48.dp)) {
+                Column(modifier = Modifier.fillMaxSize().background(c.background).padding(top = 48.dp)) {
                     if (picksTabs.isNotEmpty()) {
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                         ) {
                             items(picksTabs, key = { it.id }) { tab ->
-                                FilterChip(
-                                    selected = selectedPicksTab == tab.id,
-                                    onClick = {
-                                        selectedPicksTab = tab.id
-                                        picksVideos = emptyList()
-                                    },
-                                    label = { Text(tab.name) }
-                                )
+                                val sel = selectedPicksTab == tab.id
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(if (sel) c.accent else c.cardBackground)
+                                        .border(0.5.dp, c.glassBorder, RoundedCornerShape(16.dp))
+                                        .clickable {
+                                            selectedPicksTab = tab.id
+                                            picksVideos = emptyList()
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                                ) {
+                                    Text(
+                                        text = tab.name,
+                                        color = if (sel) Color.White else c.label,
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                }
                             }
                         }
                     }
                     if (picksLoading && picksVideos.isEmpty()) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
+                            CircularProgressIndicator(color = c.accent)
                         }
                     } else {
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(2),
-                            contentPadding = PaddingValues(12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            contentPadding = PaddingValues(14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             items(picksVideos, key = { it.id }) { item ->
                                 DouyinVideoCard(item = item, onClick = { selectedGridVideo = item })
                             }
                             if (picksVideos.isNotEmpty()) {
                                 item {
-                                    OutlinedButton(
+                                    Button(
                                         onClick = {
                                             scope.launch {
                                                 runCatching { repo.dyPicks(selectedPicksTab, reset = false) }
@@ -191,6 +219,8 @@ fun DouyinScreen(
                                                     }
                                             }
                                         },
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = c.cardBackground, contentColor = c.systemBlue),
                                         modifier = Modifier.fillMaxWidth()
                                     ) { Text("加载更多") }
                                 }
@@ -200,17 +230,17 @@ fun DouyinScreen(
                 }
             }
             DouyinSubTab.LIVE -> {
-                Column(modifier = Modifier.fillMaxSize().padding(top = 48.dp)) {
+                Column(modifier = Modifier.fillMaxSize().background(c.background).padding(top = 48.dp)) {
                     if (liveLoading && liveRooms.isEmpty()) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
+                            CircularProgressIndicator(color = c.accent)
                         }
                     } else {
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(2),
-                            contentPadding = PaddingValues(12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            contentPadding = PaddingValues(14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             items(liveRooms, key = { it.id }) { room ->
                                 DouyinVideoCard(
@@ -223,39 +253,19 @@ fun DouyinScreen(
                     }
                 }
             }
-            DouyinSubTab.MINE -> {
-                DouyinMineTab(
-                    repo = repo,
-                    onOpenLogin = onOpenLogin,
-                    modifier = Modifier.padding(top = 48.dp)
-                )
-            }
         }
 
-        // Floating sub-tab pill bar
-        Row(
-            horizontalArrangement = Arrangement.Center,
+        // iOS frosted segmented sub-tab bar
+        CupertinoSegmentedControl(
+            items = DouyinSubTab.entries,
+            selectedIndex = activeTab.ordinal,
+            labelOf = { it.label },
+            onSelect = { activeTab = DouyinSubTab.entries[it] },
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = 6.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.78f))
-                .padding(horizontal = 8.dp, vertical = 4.dp)
-        ) {
-            DouyinSubTab.entries.forEach { tab ->
-                val selected = tab == activeTab
-                Text(
-                    text = tab.label,
-                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable { activeTab = tab }
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                )
-            }
-        }
+                .padding(top = 8.dp)
+                .width(220.dp)
+        )
     }
 }
 
@@ -266,18 +276,28 @@ private fun DouyinFeedPager(
     videos: List<DyVideo>,
     loading: Boolean,
     error: String?,
+    isScreenActive: Boolean,
     onNeedMore: () -> Unit,
     onRefresh: () -> Unit
 ) {
+    val c = LocalCupertinoColors.current
     if (videos.isEmpty()) {
         Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
             when {
-                loading -> CircularProgressIndicator(color = Color.White)
+                loading -> CircularProgressIndicator(color = c.accent)
                 error != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(error, color = Color.White, modifier = Modifier.padding(16.dp))
-                    Button(onClick = onRefresh) { Text("重试") }
+                    Button(
+                        onClick = onRefresh,
+                        shape = RoundedCornerShape(18.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = c.accent)
+                    ) { Text("重试") }
                 }
-                else -> Button(onClick = onRefresh) { Text("加载推荐视频") }
+                else -> Button(
+                    onClick = onRefresh,
+                    shape = RoundedCornerShape(18.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = c.accent)
+                ) { Text("加载推荐视频") }
             }
         }
         return
@@ -295,12 +315,11 @@ private fun DouyinFeedPager(
         beyondViewportPageCount = 1,
         modifier = Modifier.fillMaxSize().background(Color.Black)
     ) { page ->
-        val video = videos[page]
         DouyinVideoPage(
             repo = repo,
             settings = settings,
-            video = video,
-            isActive = pagerState.currentPage == page
+            video = videos[page],
+            isActive = isScreenActive && pagerState.currentPage == page
         )
     }
 }
@@ -312,6 +331,9 @@ private fun DouyinVideoPage(
     video: DyVideo,
     isActive: Boolean
 ) {
+    val c = LocalCupertinoColors.current
+    val haptic = LocalHapticFeedback.current
+    val clock = remember(video.id) { PlaybackClock() }
     var proxyUrl by remember(video.id) { mutableStateOf<String?>(null) }
     var routeId by remember(video.id) { mutableStateOf("") }
     var isPlaying by remember(video.id) { mutableStateOf(true) }
@@ -322,6 +344,21 @@ private fun DouyinVideoPage(
     var durMs by remember(video.id) { mutableLongStateOf(video.durationMs) }
     var showComments by remember { mutableStateOf(false) }
     var playError by remember(video.id) { mutableStateOf<String?>(null) }
+    var localLiked by remember(video.id) { mutableStateOf(false) }
+    var showHeartBurst by remember { mutableStateOf(false) }
+
+    val heartScale by animateFloatAsState(
+        targetValue = if (showHeartBurst) 1.25f else 0.7f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
+        label = "heartBurst"
+    )
+
+    LaunchedEffect(showHeartBurst) {
+        if (showHeartBurst) {
+            delay(550L)
+            showHeartBurst = false
+        }
+    }
 
     DisposableEffect(video.id) {
         onDispose {
@@ -362,15 +399,21 @@ private fun DouyinVideoPage(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .clickable { isPlaying = !isPlaying }
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = { isPlaying = !isPlaying },
+                    onDoubleTap = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        localLiked = true
+                        showHeartBurst = true
+                    }
+                )
+            }
     ) {
         if (video.isAlbum && video.album != null) {
             val photos = video.album.photos
             val hState = rememberPagerState(pageCount = { photos.size.coerceAtLeast(1) })
-            androidx.compose.foundation.pager.HorizontalPager(
-                state = hState,
-                modifier = Modifier.fillMaxSize()
-            ) { idx ->
+            HorizontalPager(state = hState, modifier = Modifier.fillMaxSize()) { idx ->
                 val p = photos[idx]
                 AsyncImage(
                     model = CoreManager.imageUrl("dy", p.url.ifBlank { p.fallbackUrl }),
@@ -395,6 +438,7 @@ private fun DouyinVideoPage(
                         isActive = isActive,
                         isPlayingRequested = isPlaying,
                         speed = speed,
+                        playbackClock = clock,
                         modifier = Modifier.size(1.dp)
                     )
                 }
@@ -407,6 +451,7 @@ private fun DouyinVideoPage(
                     isPlayingRequested = isPlaying,
                     speed = speed,
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT,
+                    playbackClock = clock,
                     onPositionUpdate = { p, d ->
                         posMs = p
                         if (d > 0) durMs = d
@@ -424,46 +469,73 @@ private fun DouyinVideoPage(
             }
             DanmakuOverlay(
                 items = danmakuList,
-                positionMs = posMs,
+                clock = clock,
                 enabled = showDanmaku && isActive,
                 opacity = settings.danmakuOpacity,
-                modifier = Modifier.padding(top = 60.dp, bottom = 140.dp)
+                speedFactor = settings.danmakuSpeed,
+                fontScale = settings.danmakuFontScale,
+                areaRatio = settings.danmakuAreaRatio,
+                modifier = Modifier.padding(top = 64.dp, bottom = 140.dp)
             )
         }
 
-        if (!isPlaying) {
+        AnimatedVisibility(
+            visible = showHeartBurst,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.Center)
+        ) {
             Icon(
-                imageVector = Icons.Default.PlayArrow,
-                contentDescription = "播放",
-                tint = Color.White.copy(alpha = 0.85f),
-                modifier = Modifier.size(64.dp).align(Alignment.Center)
+                imageVector = Icons.Default.Favorite,
+                contentDescription = null,
+                tint = Color(0xFFFF2D55),
+                modifier = Modifier
+                    .size(96.dp)
+                    .graphicsLayer { scaleX = heartScale; scaleY = heartScale }
             )
+        }
+
+        if (!isPlaying && !showHeartBurst) {
+            CupertinoGlassSurface(
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.45f),
+                modifier = Modifier.align(Alignment.Center).size(66.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PlayArrow,
+                    contentDescription = "播放",
+                    tint = Color.White,
+                    modifier = Modifier.size(38.dp).align(Alignment.Center)
+                )
+            }
         }
 
         if (playError != null) {
-            Text(
-                text = playError ?: "",
-                color = Color(0xFFFF8A80),
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = 24.dp)
-                    .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
-                    .padding(10.dp)
-            )
+            CupertinoGlassSurface(
+                shape = RoundedCornerShape(14.dp),
+                color = Color.Black.copy(alpha = 0.72f),
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = 24.dp)
+            ) {
+                Text(
+                    text = playError ?: "",
+                    color = Color(0xFFFF6961),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
         }
 
-        // Bottom gradient & metadata
+        // Bottom info + subtle progress bar
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.80f))
                     )
                 )
-                .padding(start = 16.dp, end = 76.dp, bottom = 24.dp, top = 48.dp)
+                .padding(start = 16.dp, end = 82.dp, bottom = 16.dp, top = 46.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
@@ -484,44 +556,52 @@ private fun DouyinVideoPage(
                 if (durMs > 0 && !video.isAlbum) {
                     LinearProgressIndicator(
                         progress = { (posMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f) },
-                        color = MaterialTheme.colorScheme.primary,
+                        color = c.accent,
                         trackColor = Color.White.copy(alpha = 0.25f),
-                        modifier = Modifier.fillMaxWidth().height(2.dp)
+                        modifier = Modifier.fillMaxWidth().height(2.5.dp).clip(CircleShape)
                     )
                 }
             }
         }
 
-        // Right-side action column
+        // Right frosted glass action stack
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 12.dp, bottom = 28.dp)
+                .padding(end = 12.dp, bottom = 20.dp)
         ) {
             AsyncImage(
                 model = CoreManager.imageUrl("dy", video.avatar),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.size(46.dp).clip(CircleShape)
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape)
             )
-            ActionIconCount(
+            CupertinoActionPill(
                 icon = Icons.Default.Favorite,
-                label = formatCount(video.likes.toLong()),
-                onClick = {}
+                tint = if (localLiked) Color(0xFFFF2D55) else Color.White,
+                label = formatCount((video.likes + if (localLiked) 1 else 0).toLong()),
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    localLiked = !localLiked
+                }
             )
-            ActionIconCount(
+            CupertinoActionPill(
                 icon = Icons.AutoMirrored.Filled.Comment,
                 label = formatCount(video.comments.toLong()),
                 onClick = { showComments = true }
             )
-            ActionIconCount(
+            CupertinoActionPill(
                 icon = Icons.Default.Subtitles,
+                tint = if (showDanmaku) c.accent else Color.White,
                 label = if (showDanmaku) "弹幕开" else "弹幕关",
                 onClick = { showDanmaku = !showDanmaku }
             )
-            ActionIconCount(
+            CupertinoActionPill(
                 icon = Icons.Default.Speed,
                 label = "${speed}x",
                 onClick = {
@@ -542,24 +622,33 @@ private fun DouyinVideoPage(
             imageSrc = "dy",
             loadInitial = { repo.dyComments(video.id, reset = true) },
             loadMore = { repo.dyComments(video.id, reset = false) },
-            loadReplies = { c -> repo.dyReplies(video.id, c.id, reset = true) },
+            loadReplies = { cm -> repo.dyReplies(video.id, cm.id, reset = true) },
             onDismiss = { showComments = false }
         )
     }
 }
 
 @Composable
-private fun ActionIconCount(
+private fun CupertinoActionPill(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
+    tint: Color = Color.White,
     onClick: () -> Unit
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.clickable(onClick = onClick)
+        modifier = Modifier
+            .cupertinoPressScale()
+            .clickable(onClick = onClick)
     ) {
-        Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(30.dp))
-        Spacer(Modifier.height(2.dp))
+        CupertinoGlassSurface(
+            shape = CircleShape,
+            color = Color.Black.copy(alpha = 0.35f),
+            modifier = Modifier.size(44.dp)
+        ) {
+            Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(23.dp).align(Alignment.Center))
+        }
+        Spacer(Modifier.height(3.dp))
         Text(label, color = Color.White, style = MaterialTheme.typography.labelSmall)
     }
 }
@@ -570,51 +659,55 @@ private fun DouyinVideoCard(
     badge: String? = null,
     onClick: () -> Unit
 ) {
-    Card(
-        onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    val c = LocalCupertinoColors.current
+    Column(
+        modifier = Modifier
+            .cupertinoPressScale()
+            .shadow(if (c.isDark) 0.dp else 4.dp, RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(16.dp))
+            .background(c.cardBackground)
+            .border(0.5.dp, c.glassBorder, RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
     ) {
-        Column {
-            Box(modifier = Modifier.fillMaxWidth().aspectRatio(0.75f)) {
-                AsyncImage(
-                    model = CoreManager.imageUrl("dy", item.cover.ifBlank { item.poster }),
-                    contentDescription = item.desc,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-                if (!badge.isNullOrBlank()) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primary,
-                        shape = RoundedCornerShape(6.dp),
-                        modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
-                    ) {
-                        Text(
-                            badge,
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
+        Box(modifier = Modifier.fillMaxWidth().aspectRatio(0.75f)) {
+            AsyncImage(
+                model = CoreManager.imageUrl("dy", item.cover.ifBlank { item.poster }),
+                contentDescription = item.desc,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            if (!badge.isNullOrBlank()) {
+                CupertinoGlassSurface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = c.accent.copy(alpha = 0.9f),
+                    modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
+                ) {
+                    Text(
+                        badge,
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                    )
                 }
             }
-            Column(modifier = Modifier.padding(10.dp)) {
-                Text(
-                    text = item.desc.ifBlank { item.author },
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Medium
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "@${item.author}",
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+        }
+        Column(modifier = Modifier.padding(10.dp)) {
+            Text(
+                text = item.desc.ifBlank { item.author },
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                color = c.label
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "@${item.author}",
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.labelSmall,
+                color = c.secondaryLabel
+            )
         }
     }
 }
@@ -628,11 +721,17 @@ private fun DouyinFullScreenSinglePlayer(
 ) {
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         DouyinVideoPage(repo = repo, settings = settings, video = video, isActive = true)
-        IconButton(
-            onClick = onClose,
-            modifier = Modifier.align(Alignment.TopStart).padding(12.dp)
+        CupertinoGlassSurface(
+            shape = CircleShape,
+            color = Color.Black.copy(alpha = 0.45f),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .statusBarsPadding()
+                .padding(12.dp)
+                .size(40.dp)
+                .clickable(onClick = onClose)
         ) {
-            Icon(Icons.Default.ArrowBackIosNew, contentDescription = "返回", tint = Color.White)
+            Icon(Icons.Default.ArrowBackIosNew, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(18.dp).align(Alignment.Center))
         }
     }
 }
@@ -687,7 +786,8 @@ private fun DouyinLivePlayerOverlay(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .fillMaxWidth()
-                .background(Color.Black.copy(alpha = 0.45f))
+                .background(Color.Black.copy(alpha = 0.48f))
+                .statusBarsPadding()
                 .padding(8.dp)
         ) {
             IconButton(onClick = onClose) {
@@ -699,76 +799,7 @@ private fun DouyinLivePlayerOverlay(
             }
         }
         if (err != null) {
-            Text(
-                err ?: "",
-                color = Color(0xFFFF8A80),
-                modifier = Modifier.align(Alignment.Center).padding(24.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun DouyinMineTab(
-    repo: CoreRepository,
-    onOpenLogin: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var loading by remember { mutableStateOf(true) }
-    var loggedIn by remember { mutableStateOf(false) }
-    var user by remember { mutableStateOf<DyUser?>(null) }
-    var message by remember { mutableStateOf("") }
-    val scope = rememberCoroutineScope()
-
-    fun refresh() {
-        scope.launch {
-            loading = true
-            runCatching { repo.dySelf() }
-                .onSuccess {
-                    loggedIn = it.loggedIn
-                    user = it.user
-                    message = it.error
-                }
-                .onFailure { message = it.message ?: "" }
-            loading = false
-        }
-    }
-
-    LaunchedEffect(Unit) { refresh() }
-
-    Column(
-        modifier = modifier.fillMaxSize().padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        if (loading) {
-            CircularProgressIndicator()
-        } else if (loggedIn && user != null) {
-            val u = user!!
-            AsyncImage(
-                model = CoreManager.imageUrl("dy", u.avatar),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.size(84.dp).clip(CircleShape)
-            )
-            Text(u.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            if (u.signature.isNotBlank()) {
-                Text(u.signature, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                Text("关注 ${u.following}")
-                Text("粉丝 ${formatCount(u.followers.toLong())}")
-                Text("获赞 ${formatCount(u.liked.toLong())}")
-            }
-            OutlinedButton(onClick = { refresh() }) { Text("刷新账号状态") }
-            Button(onClick = onOpenLogin) { Text("切换 / 重新登录抖音") }
-        } else {
-            Icon(Icons.Default.AccountCircle, contentDescription = null, modifier = Modifier.size(72.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("当前处于免登录浏览模式", style = MaterialTheme.typography.titleMedium)
-            if (message.isNotBlank()) {
-                Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Button(onClick = onOpenLogin) { Text("网页登录抖音账号") }
+            Text(err ?: "", color = Color(0xFFFF6961), modifier = Modifier.align(Alignment.Center).padding(24.dp))
         }
     }
 }

@@ -17,9 +17,10 @@ import coil3.compose.AsyncImage
 import dev.margbug.mydouyin.core.CoreManager
 import dev.margbug.mydouyin.data.model.CommentsResponse
 import dev.margbug.mydouyin.data.model.UnifiedComment
+import dev.margbug.mydouyin.ui.cupertino.CupertinoSheet
+import dev.margbug.mydouyin.ui.theme.LocalCupertinoColors
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CommentsSheet(
     title: String,
@@ -29,6 +30,7 @@ fun CommentsSheet(
     loadReplies: (suspend (UnifiedComment) -> CommentsResponse)? = null,
     onDismiss: () -> Unit
 ) {
+    val c = LocalCupertinoColors.current
     val scope = rememberCoroutineScope()
     var page by remember { mutableStateOf<CommentsResponse?>(null) }
     var items by remember { mutableStateOf<List<UnifiedComment>>(emptyList()) }
@@ -48,55 +50,56 @@ fun CommentsSheet(
         loading = false
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    CupertinoSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 320.dp, max = 560.dp)
+                .heightIn(min = 340.dp, max = 560.dp)
                 .padding(horizontal = 16.dp)
         ) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
+                color = c.label,
                 modifier = Modifier.padding(bottom = 12.dp)
             )
             when {
                 loading -> {
                     Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
+                        CircularProgressIndicator(color = c.accent)
                     }
                 }
                 error != null && items.isEmpty() -> {
                     Text(
                         text = error ?: "加载评论失败",
-                        color = MaterialTheme.colorScheme.error,
+                        color = c.systemRed,
                         modifier = Modifier.padding(vertical = 24.dp)
                     )
                 }
                 items.isEmpty() -> {
                     Text(
                         text = "暂无评论",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = c.secondaryLabel,
                         modifier = Modifier.padding(vertical = 24.dp)
                     )
                 }
                 else -> {
                     LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
                         contentPadding = PaddingValues(bottom = 24.dp),
                         modifier = Modifier.weight(1f, fill = false)
                     ) {
-                        items(items, key = { it.id + "_" + it.createdAt }) { c ->
+                        items(items, key = { it.id + "_" + it.createdAt }) { item ->
                             CommentRow(
-                                comment = c,
+                                comment = item,
                                 imageSrc = imageSrc,
-                                replies = expandedReplies[c.id],
-                                onLoadReplies = if (loadReplies != null && c.replies > 0) {
+                                replies = expandedReplies[item.id],
+                                onLoadReplies = if (loadReplies != null && item.replies > 0) {
                                     {
                                         scope.launch {
-                                            runCatching { loadReplies(c) }.onSuccess { r ->
-                                                expandedReplies[c.id] = r.items
+                                            runCatching { loadReplies(item) }.onSuccess { r ->
+                                                expandedReplies[item.id] = r.items
                                             }
                                         }
                                     }
@@ -117,7 +120,7 @@ fun CommentsSheet(
                                     },
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text("加载更多评论")
+                                    Text("加载更多评论", color = c.systemBlue)
                                 }
                             }
                         }
@@ -135,12 +138,13 @@ private fun CommentRow(
     replies: List<UnifiedComment>?,
     onLoadReplies: (() -> Unit)?
 ) {
+    val c = LocalCupertinoColors.current
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         AsyncImage(
             model = CoreManager.imageUrl(imageSrc, comment.avatar),
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            modifier = Modifier.size(34.dp).clip(CircleShape)
+            modifier = Modifier.size(36.dp).clip(CircleShape)
         )
         Column(modifier = Modifier.weight(1f)) {
             Row(
@@ -150,47 +154,47 @@ private fun CommentRow(
                 Text(
                     text = comment.author.ifBlank { "匿名用户" },
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = c.secondaryLabel
                 )
                 if (comment.place.isNotBlank()) {
                     Text(
                         text = comment.place,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                        color = c.tertiaryLabel
                     )
                 }
                 if (comment.score.isNotBlank()) {
                     Text(
                         text = "${comment.score}分",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
+                        color = c.accent
                     )
                 }
             }
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(3.dp))
             val body = if (comment.replyTo.isNotBlank()) {
                 "回复 @${comment.replyTo}: ${comment.text}"
             } else {
                 comment.text
             }
-            Text(text = body, style = MaterialTheme.typography.bodyMedium)
+            Text(text = body, style = MaterialTheme.typography.bodyMedium, color = c.label)
             Spacer(Modifier.height(4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     text = formatRelativeDate(comment.createdAt),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = c.tertiaryLabel
                 )
                 Text(
                     text = "赞 ${formatCount(comment.likes)}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = c.secondaryLabel
                 )
                 if (onLoadReplies != null && replies == null) {
                     Text(
                         text = "展开 ${comment.replies} 条回复",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = c.systemBlue,
                         modifier = Modifier.clickable(onClick = onLoadReplies)
                     )
                 }
@@ -198,14 +202,14 @@ private fun CommentRow(
             if (!replies.isNullOrEmpty()) {
                 Spacer(Modifier.height(8.dp))
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.padding(start = 10.dp)
                 ) {
                     replies.forEach { rep ->
                         Text(
                             text = "${rep.author}: ${rep.text}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
+                            color = c.secondaryLabel
                         )
                     }
                 }

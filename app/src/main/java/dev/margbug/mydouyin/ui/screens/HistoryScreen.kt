@@ -1,12 +1,13 @@
 package dev.margbug.mydouyin.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBackIosNew
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -22,15 +23,16 @@ import dev.margbug.mydouyin.core.CoreManager
 import dev.margbug.mydouyin.data.CoreRepository
 import dev.margbug.mydouyin.data.model.HubHistoryItem
 import dev.margbug.mydouyin.ui.components.formatRelativeDate
+import dev.margbug.mydouyin.ui.cupertino.cupertinoPressScale
+import dev.margbug.mydouyin.ui.theme.LocalCupertinoColors
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HistoryScreen(
     repo: CoreRepository,
-    onOpenItem: (HubHistoryItem) -> Unit,
-    onBack: () -> Unit
+    onOpenItem: (HubHistoryItem) -> Unit
 ) {
+    val c = LocalCupertinoColors.current
     val scope = rememberCoroutineScope()
     var items by remember { mutableStateOf<List<HubHistoryItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
@@ -41,40 +43,45 @@ fun HistoryScreen(
         loading = false
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("跨端观看历史") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.Default.ArrowBackIosNew, contentDescription = "返回")
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(c.background)
+            .statusBarsPadding()
+            .padding(horizontal = 16.dp)
+    ) {
+        Spacer(Modifier.height(10.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("观看历史", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = c.label)
+            if (items.isNotEmpty()) {
+                TextButton(onClick = {
+                    scope.launch {
+                        runCatching { repo.clearHistory() }.onSuccess { items = emptyList() }
                     }
-                },
-                actions = {
-                    if (items.isNotEmpty()) {
-                        IconButton(onClick = {
-                            scope.launch {
-                                runCatching { repo.clearHistory() }.onSuccess { items = emptyList() }
-                            }
-                        }) {
-                            Icon(Icons.Default.DeleteOutline, contentDescription = "清空历史")
-                        }
-                    }
+                }) {
+                    Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = c.systemRed, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("清空", color = c.systemRed)
                 }
-            )
-        }
-    ) { padding ->
-        when {
-            loading -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
             }
-            items.isEmpty() -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                Text("暂无观看记录", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.height(10.dp))
+
+        when {
+            loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = c.accent)
+            }
+            items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("暂无观看记录", color = c.secondaryLabel)
             }
             else -> LazyColumn(
-                contentPadding = PaddingValues(14.dp),
+                contentPadding = PaddingValues(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxSize().padding(padding)
+                modifier = Modifier.fillMaxSize()
             ) {
                 items(items, key = { "${it.src}_${it.id}_${it.at}" }) { item ->
                     val imgSrc = when (item.src) {
@@ -90,9 +97,12 @@ fun HistoryScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
+                            .cupertinoPressScale()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(c.cardBackground)
+                            .border(0.5.dp, c.glassBorder, RoundedCornerShape(14.dp))
                             .clickable { onOpenItem(item) }
-                            .padding(6.dp),
+                            .padding(10.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         AsyncImage(
@@ -102,12 +112,19 @@ fun HistoryScreen(
                             modifier = Modifier.size(width = 96.dp, height = 64.dp).clip(RoundedCornerShape(8.dp))
                         )
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(item.title.ifBlank { item.id }, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                text = item.title.ifBlank { item.id },
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = c.label
+                            )
                             val epLabel = if (item.ep > 0) " · 第${item.ep}集" else ""
                             Text(
                                 text = "$srcLabel$epLabel · ${formatRelativeDate(item.at)}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = c.secondaryLabel
                             )
                         }
                     }

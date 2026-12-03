@@ -1,5 +1,6 @@
-# Keep JNI native bridge methods and class intact
--keep class dev.margbug.mydouyin.core.CoreBridge { *; }
+# Keep JNI native bridge methods intact
+-keep class dev.margbug.mydouyin.core.RustCoreBridge { *; }
+-keep class dev.margbug.mydouyin.core.HgBridge { *; }
 
 # Keep kotlinx.serialization models & serializers
 -keepattributes *Annotation*, InnerClasses

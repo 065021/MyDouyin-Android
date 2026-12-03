@@ -1,46 +1,30 @@
-# MyDouyin-Android
+# MyDouyin-Android v2.0
 
-基于开源项目 [margbug01/MyDouyin](https://github.com/margbug01/MyDouyin) 重构的原生 Android 客户端（Kotlin + Jetpack Compose + Media3 ExoPlayer + 内嵌纯 Go 协议与媒体代理核心），通过 GitHub Actions 云端自动编译 `arm64-v8a` 安装包。
+基于开源项目 [margbug01/MyDouyin](https://github.com/margbug01/MyDouyin) 重构的原生 Android 客户端。v2.0 升级为 **Rust 共享核心 + 精简红果协议桥接 + iOS 18 (Cupertino) 风格原生界面 + 120Hz 高刷防碰撞弹幕引擎 + 一键唤起本机 App 登录**，并通过 GitHub Actions 云端自动构建 `arm64-v8a` APK。
 
 ## 核心架构
 
-- **原生安卓 UI 层（Kotlin + Jetpack Compose）**：
-  - 采用 Material 3 设计与「极净瓷白 / 纯黑黑洞」双主题及模式动态强调色。
-  - 使用 AndroidX Media3 `ExoPlayer` 硬件解码播放 HLS / fMP4 / MP4 视频与直播流，支持横屏全屏切换、倍速播放与原生 Canvas 弹幕渲染。
-- **内嵌 Go 协议与流式媒体代理层（`core/` -> `libmydouyin_core.so`）**：
-  - 直接复用原项目纯 Go 核心包（`internal/dy`、`internal/hg`、`internal/bili`、`internal/media`、`internal/hub`、`internal/sign`、`internal/netproxy`），通过 `cgo -buildmode=c-shared` 编译为 `arm64-v8a` JNI 动态库内嵌进 APK。
-  - 在本地回环端口（`127.0.0.1`）提供带随机 Token 校验的 REST API 与流媒体代理：支持红果短剧 CENC (`AES-128-CTR`) 流式解密、B站 DASH 音视频轨转封装 HLS、FLV 直播流切片、防盗链 Header 注入与图片代理。
+1. **跨平台 Rust 共享内核（`rust-core/` -> `libmydouyin_rust.so`）**
+   - 原生实现抖音签名（`SM3` + `a_bogus`）与完整 Web API、B 站签名（`WBI` + Protobuf 弹幕解码 + 动态 MPEG-DASH `.mpd` 代理 + 二维码生成）、异步流媒体/图片代理与跨端观看历史（`history.json`）。
+   - 同时暴露标准 C-ABI（[`rust-core/include/mydouyin_core.h`](rust-core/include/mydouyin_core.h)）与 `staticlib` 编译目标，后续移植 iOS 时可直接打包为 `.xcframework` 供 SwiftUI 复用。
+2. **精简红果短剧 Go 桥接（`hg-bridge/` -> `libhg_bridge.so`）**
+   - 仅保留红果短剧协议与 `CENC (AES-128-CTR)` 流式解密代理（与上游 `openhongguo` 保持 100% 同步），挂接在 Rust 网关之后统一提供服务。
+3. **iOS 18 (Cupertino) 风格原生界面**
+   - 遵循 Apple HIG 浅色（`#F2F2F7`）与 OLED 纯黑深色（`#000000`）双主题，提供毛玻璃导航栏与底栏、弹簧分段控制器、分组设置卡片、圆角弹窗（`CupertinoSheet`）与触觉反馈。
+4. **一键唤起本机 App 授权登录**
+   - **B 站**：检测本机已安装的 `tv.danmaku.bili` / 国际版 / 概念版，支持点击「打开哔哩哔哩 App 一键授权」直接拉起确认页完成登录。
+   - **抖音**：支持「截屏二维码并打开抖音」一键保存登录页至相册并拉起抖音扫一扫，同时保留内置 WebView 自动同步 Cookie。
+5. **120Hz VSYNC 零重组防碰撞弹幕引擎**
+   - 通过 `PlaybackClock` 亚毫秒级时间插值 + `withFrameNanos` 仅驱动 `Canvas` 绘制层，配合物理防追尾分轨调度器（`DanmakuScheduler`），支持调节弹幕透明度、字号、滚动速度与显示区域。
 
-## 已重构支持的功能模式
+## GitHub Actions 云端构建
 
-1. **抖音（Douyin）**：上下滑动推荐视频流（`VerticalPager`）、图文图集、精选分类、直播间播放、弹幕、评论与二级回复、WebView 扫码/网页登录自动同步 Cookie。
-2. **红果短剧（Hongguo）**：推荐列表、排行榜、短剧搜索、详情选集、连续剧集自动连播、CENC 加密视频流式解密播放、弹幕与评论。
-3. **哔哩哔哩（Bilibili）**：推荐、分区、热门、排行榜、直播、DASH 高清播放与画质切换、横屏全屏、分P与合集选集、分段弹幕、评论、一键三连/点赞/投币、官方二维码扫码登录。
-4. **跨端功能**：跨平台统一搜索、跨端观看历史记录（`history.json`）、主题与弹幕/倍速设置、Go 核心运行状态诊断。
+推送代码至 `main` 分支后，[`.github/workflows/android-build.yml`](.github/workflows/android-build.yml) 自动执行：
+- `cargo test` 单元测试（SM3、a_bogus、WBI、Protobuf 弹幕、DASH MPD）
+- 交叉编译 `libmydouyin_rust.so` 与 `libhg_bridge.so`（`arm64-v8a`，16KB Page Size 对齐）
+- Gradle 编译 `MyDouyin-Android-arm64-debug.apk` 与已签名 `MyDouyin-Android-arm64-release.apk`，并上传至 **Actions -> Artifacts -> `MyDouyin-Android-APKs`**。
 
-## GitHub Actions 云端构建 APK
+## 开源致谢
 
-仓库已配置 [`.github/workflows/android-build.yml`](.github/workflows/android-build.yml)，每次推送至 `main` 分支、手动触发 `workflow_dispatch` 或推送 `v*` 标签时会自动执行：
-
-1. 安装 Go `1.27.x`、JDK 21 与 Android NDK `27.2.12479018`。
-2. 校验 Go 核心代码（`go mod tidy && go vet`）并交叉编译 `app/src/main/jniLibs/arm64-v8a/libmydouyin_core.so`（支持 16KB Page Size 对齐）。
-3. 使用 Gradle 8.11.1 构建 Debug 与已签名 Release APK。
-4. 上传构建产物 `MyDouyin-Android-APKs`（包含 `MyDouyin-Android-arm64-debug.apk` 与 `MyDouyin-Android-arm64-release.apk`）；若推送 `v*` 标签则自动创建 GitHub Release。
-
-### 下载构建产物
-
-打开仓库页面的 **Actions** -> 选择最新的 **Build Android APK** 成功记录 -> 在底部的 **Artifacts** 下载 `MyDouyin-Android-APKs` 解压即可安装。
-
-### 自定义 Release 签名（可选）
-
-未配置 Secrets 时，CI 会自动生成临时自签名 PKCS12 证书完成签名以便直接安装测试。如需使用自己的固定签名证书，请在仓库 **Settings -> Secrets and variables -> Actions** 中添加：
-
-- `KEYSTORE_BASE64`（`.keystore` 文件的 Base64 编码）
-- `KEYSTORE_PASSWORD`
-- `KEY_ALIAS`
-- `KEY_PASSWORD`
-
-## 开源致谢与协议
-
-- 上游桌面版项目：[margbug01/MyDouyin](https://github.com/margbug01/MyDouyin)
-- 遵循 [Apache-2.0 License](LICENSE) 开源。本项目仅作为个人开源技术学习与客户端重构，与抖音、红果短剧、哔哩哔哩等平台无任何官方关联。
+- 上游项目：[margbug01/MyDouyin](https://github.com/margbug01/MyDouyin)
+- 遵循 [Apache-2.0 License](LICENSE) 开源。

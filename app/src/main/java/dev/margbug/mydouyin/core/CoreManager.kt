@@ -12,15 +12,31 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
 @Serializable
-private data class NativeStartResult(
+private data class HgStartResult(
     val port: Int = 0,
     val token: String = "",
     val error: String? = null
 )
 
+@Serializable
+private data class RustStartResult(
+    val port: Int = 0,
+    val token: String = "",
+    val engine: String = "rust",
+    val hgReady: Boolean = false,
+    val error: String? = null
+)
+
 sealed interface CoreState {
     data object Initializing : CoreState
-    data class Ready(val baseUrl: String, val port: Int, val token: String) : CoreState
+    data class Ready(
+        val baseUrl: String,
+        val port: Int,
+        val token: String,
+        val engine: String,
+        val hgReady: Boolean
+    ) : CoreState
+
     data class Error(val message: String) : CoreState
 }
 
@@ -30,7 +46,10 @@ object CoreManager {
     val state: StateFlow<CoreState> = _state.asStateFlow()
 
     @Volatile
-    private var started = false
+    private var rustStarted = false
+
+    @Volatile
+    private var hgStarted = false
 
     suspend fun ensureStarted(context: Context): CoreState {
         val current = _state.value
@@ -42,21 +61,36 @@ object CoreManager {
                 if (existing is CoreState.Ready) return@synchronized existing
 
                 try {
-                    val raw = CoreBridge.nativeStart(
-                        context.filesDir.absolutePath,
-                        context.cacheDir.absolutePath
-                    )
-                    val parsed = json.decodeFromString<NativeStartResult>(raw)
+                    val files = context.filesDir.absolutePath
+                    val cache = context.cacheDir.absolutePath
+
+                    // Boot slim Hongguo Go bridge first (non-fatal if it fails so Douyin/Bili still run).
+                    var hgPort = 0
+                    var hgToken = ""
+                    runCatching {
+                        val hgRaw = HgBridge.nativeStart(files, cache)
+                        val hgParsed = json.decodeFromString<HgStartResult>(hgRaw)
+                        if (hgParsed.error.isNullOrBlank() && hgParsed.port > 0 && hgParsed.token.isNotBlank()) {
+                            hgPort = hgParsed.port
+                            hgToken = hgParsed.token
+                            hgStarted = true
+                        }
+                    }
+
+                    val rustRaw = RustCoreBridge.nativeStart(files, cache, hgPort, hgToken)
+                    val parsed = json.decodeFromString<RustStartResult>(rustRaw)
                     if (!parsed.error.isNullOrBlank() || parsed.port <= 0 || parsed.token.isBlank()) {
-                        val errState = CoreState.Error(parsed.error ?: "Go core returned invalid port/token")
+                        val errState = CoreState.Error(parsed.error ?: "Rust core returned invalid port/token")
                         _state.value = errState
                         return@synchronized errState
                     }
-                    started = true
+                    rustStarted = true
                     val ready = CoreState.Ready(
                         baseUrl = "http://127.0.0.1:${parsed.port}",
                         port = parsed.port,
-                        token = parsed.token
+                        token = parsed.token,
+                        engine = "Rust + Hongguo Bridge",
+                        hgReady = parsed.hgReady
                     )
                     _state.value = ready
                     ready
@@ -78,10 +112,14 @@ object CoreManager {
     }
 
     fun shutdown() {
-        if (started) {
-            runCatching { CoreBridge.nativeStop() }
-            started = false
-            _state.value = CoreState.Initializing
+        if (rustStarted) {
+            runCatching { RustCoreBridge.nativeStop() }
+            rustStarted = false
         }
+        if (hgStarted) {
+            runCatching { HgBridge.nativeStop() }
+            hgStarted = false
+        }
+        _state.value = CoreState.Initializing
     }
 }

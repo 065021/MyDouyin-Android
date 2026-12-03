@@ -7,15 +7,18 @@ import kotlinx.coroutines.flow.asStateFlow
 
 enum class ThemeMode(val label: String) {
     SYSTEM("跟随系统"),
-    LIGHT("极净瓷白"),
-    DARK("纯黑黑洞")
+    LIGHT("浅色"),
+    DARK("深色")
 }
 
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.DARK,
     val defaultSpeed: Float = 1.0f,
     val danmakuEnabled: Boolean = true,
-    val danmakuOpacity: Float = 0.88f,
+    val danmakuOpacity: Float = 0.90f,
+    val danmakuSpeed: Float = 1.0f,
+    val danmakuFontScale: Float = 1.0f,
+    val danmakuAreaRatio: Float = 0.65f,
     val biliPreferredQn: Int = 80
 )
 
@@ -32,7 +35,10 @@ class SettingsStore(context: Context) {
             themeMode = theme,
             defaultSpeed = prefs.getFloat("default_speed", 1.0f),
             danmakuEnabled = prefs.getBoolean("danmaku_enabled", true),
-            danmakuOpacity = prefs.getFloat("danmaku_opacity", 0.88f),
+            danmakuOpacity = prefs.getFloat("danmaku_opacity", 0.90f),
+            danmakuSpeed = prefs.getFloat("danmaku_speed", 1.0f),
+            danmakuFontScale = prefs.getFloat("danmaku_font_scale", 1.0f),
+            danmakuAreaRatio = prefs.getFloat("danmaku_area_ratio", 0.65f),
             biliPreferredQn = prefs.getInt("bili_qn", 80)
         )
     }
@@ -45,6 +51,9 @@ class SettingsStore(context: Context) {
             .putFloat("default_speed", next.defaultSpeed)
             .putBoolean("danmaku_enabled", next.danmakuEnabled)
             .putFloat("danmaku_opacity", next.danmakuOpacity)
+            .putFloat("danmaku_speed", next.danmakuSpeed)
+            .putFloat("danmaku_font_scale", next.danmakuFontScale)
+            .putFloat("danmaku_area_ratio", next.danmakuAreaRatio)
             .putInt("bili_qn", next.biliPreferredQn)
             .apply()
     }
