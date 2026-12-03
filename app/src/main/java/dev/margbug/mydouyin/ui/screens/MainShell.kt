@@ -40,6 +40,7 @@ import dev.margbug.mydouyin.core.CoreManager
 import dev.margbug.mydouyin.core.CoreState
 import dev.margbug.mydouyin.data.CoreRepository
 import dev.margbug.mydouyin.data.SettingsStore
+import dev.margbug.mydouyin.data.model.DyVideo
 import dev.margbug.mydouyin.ui.cupertino.CupertinoTabItem
 import dev.margbug.mydouyin.ui.cupertino.FloatingLiquidGlassBottomBar
 import dev.margbug.mydouyin.ui.cupertino.LiquidGlassSegmentedControl
@@ -53,6 +54,7 @@ import dev.margbug.mydouyin.ui.state.DouyinSubTab
 import dev.margbug.mydouyin.ui.theme.AppMode
 import dev.margbug.mydouyin.ui.theme.LocalCupertinoColors
 import dev.margbug.mydouyin.ui.theme.MyDouyinTheme
+import kotlinx.coroutines.launch
 
 private enum class RootTab(val title: String) {
     HOME("首页"),
@@ -90,6 +92,18 @@ fun MainShell(
 
     val hazeState = remember { HazeState() }
     val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+
+    fun openDouyinVideoInFeed(v: DyVideo) {
+        val current = sessionState.douyin.feedVideos
+        sessionState.douyin.feedVideos = listOf(v) + current.filterNot { it.id == v.id }
+        sessionState.douyin.feedPageIndex = 0
+        sessionState.douyin.activeTab = DouyinSubTab.RECOMMEND
+        sessionState.douyin.selectedGridVideo = null
+        sessionState.douyin.activeLiveRoom = null
+        activeMode = AppMode.DOUYIN
+        rootTab = RootTab.HOME
+    }
 
     BackHandler(enabled = overlay != OverlayRoute.None || rootTab != RootTab.HOME) {
         if (overlay != OverlayRoute.None) {
@@ -219,16 +233,7 @@ fun MainShell(
                                             RootTab.SEARCH -> SearchScreen(
                                                 repo = repo,
                                                 state = sessionState.search,
-                                                onOpenDouyinVideo = { v ->
-                                                    val current = sessionState.douyin.feedVideos
-                                                    sessionState.douyin.feedVideos = listOf(v) + current.filterNot { it.id == v.id }
-                                                    sessionState.douyin.feedPageIndex = 0
-                                                    sessionState.douyin.activeTab = DouyinSubTab.RECOMMEND
-                                                    sessionState.douyin.selectedGridVideo = null
-                                                    sessionState.douyin.activeLiveRoom = null
-                                                    activeMode = AppMode.DOUYIN
-                                                    rootTab = RootTab.HOME
-                                                },
+                                                onOpenDouyinVideo = ::openDouyinVideoInFeed,
                                                 onOpenHongguoSeries = { sid, ep ->
                                                     activeMode = AppMode.HONGGUO
                                                     overlay = OverlayRoute.HongguoPlayer(sid, ep)
@@ -252,8 +257,16 @@ fun MainShell(
                                                             overlay = OverlayRoute.BiliPlayer(item.id, item.cid)
                                                         }
                                                         else -> {
-                                                            activeMode = AppMode.DOUYIN
-                                                            rootTab = RootTab.HOME
+                                                            scope.launch {
+                                                                val existing = sessionState.douyin.feedVideos.firstOrNull { it.id == item.id }
+                                                                val target = existing ?: runCatching { repo.dyVideo(item.id) }.getOrNull()
+                                                                if (target != null) {
+                                                                    openDouyinVideoInFeed(target)
+                                                                } else {
+                                                                    activeMode = AppMode.DOUYIN
+                                                                    rootTab = RootTab.HOME
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }

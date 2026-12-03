@@ -54,12 +54,23 @@ fun DanmakuOverlay(
         }
     }
 
-    // VSYNC tick state read ONLY inside Canvas draw lambda -> zero recomposition per frame!
+    // VSYNC tick state read ONLY inside Canvas draw lambda -> zero recomposition per frame,
+    // and throttled when paused to save battery.
     val vsyncTick = remember { mutableLongStateOf(0L) }
     LaunchedEffect(enabled, items) {
+        var wasPlaying = true
         while (enabled) {
-            withFrameNanos { frameNanos ->
-                vsyncTick.longValue = frameNanos
+            if (clock.isPlaying()) {
+                wasPlaying = true
+                withFrameNanos { frameNanos ->
+                    vsyncTick.longValue = frameNanos
+                }
+            } else {
+                if (wasPlaying) {
+                    wasPlaying = false
+                    vsyncTick.longValue = System.nanoTime()
+                }
+                kotlinx.coroutines.delay(120L)
             }
         }
     }

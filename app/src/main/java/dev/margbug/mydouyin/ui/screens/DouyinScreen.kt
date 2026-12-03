@@ -160,6 +160,7 @@ fun DouyinScreen(
             state.lastRefreshSignal = refreshSignal
             when (state.activeTab) {
                 DouyinSubTab.RECOMMEND -> {
+                    state.savedPositions.clear()
                     state.feedVideos = emptyList()
                     state.feedPageIndex = 0
                     loadMoreFeed(reset = true)
@@ -373,6 +374,7 @@ private fun DouyinFeedPager(
     val safeInitPage = state.feedPageIndex.coerceIn(0, (videos.size - 1).coerceAtLeast(0))
     val pagerState = rememberPagerState(initialPage = safeInitPage, pageCount = { videos.size })
     val scope = rememberCoroutineScope()
+    var widescreenLocked by remember { mutableStateOf(false) }
 
     LaunchedEffect(pagerState.currentPage, videos.size) {
         state.feedPageIndex = pagerState.currentPage
@@ -390,21 +392,28 @@ private fun DouyinFeedPager(
     VerticalPager(
         state = pagerState,
         beyondViewportPageCount = 1,
+        userScrollEnabled = !widescreenLocked,
         modifier = Modifier.fillMaxSize().background(Color.Black)
     ) { page ->
+        val vid = videos[page]
         DouyinVideoPage(
             repo = repo,
             settings = settings,
-            video = videos[page],
+            video = vid,
             isActive = isScreenActive && pagerState.currentPage == page,
             hasFloatingBottomBar = true,
+            savedPositionMs = state.savedPositions[vid.id] ?: 0L,
+            onSavePosition = { ms -> state.savedPositions[vid.id] = ms },
             onSkipNext = if (page < videos.lastIndex) {
                 { scope.launch { pagerState.animateScrollToPage(page + 1) } }
             } else null,
             onSkipPrevious = if (page > 0) {
                 { scope.launch { pagerState.animateScrollToPage(page - 1) } }
             } else null,
-            onWidescreenChange = onWidescreenChange
+            onWidescreenChange = { ws ->
+                widescreenLocked = ws
+                onWidescreenChange(ws)
+            }
         )
     }
 }
@@ -416,6 +425,8 @@ private fun DouyinVideoPage(
     video: DyVideo,
     isActive: Boolean,
     hasFloatingBottomBar: Boolean = false,
+    savedPositionMs: Long = 0L,
+    onSavePosition: (Long) -> Unit = {},
     onSkipNext: (() -> Unit)? = null,
     onSkipPrevious: (() -> Unit)? = null,
     onWidescreenChange: (Boolean) -> Unit = {}
@@ -433,7 +444,8 @@ private fun DouyinVideoPage(
     var showSpeedPicker by remember(video.id) { mutableStateOf(false) }
     var showDanmaku by remember { mutableStateOf(settings.danmakuEnabled) }
     var danmakuList by remember(video.id) { mutableStateOf<List<DanmakuItem>>(emptyList()) }
-    var posMs by remember(video.id) { mutableLongStateOf(0L) }
+    var posMs by remember(video.id) { mutableLongStateOf(savedPositionMs) }
+    val initialResumeMs = remember(video.id) { savedPositionMs }
     var durMs by remember(video.id) { mutableLongStateOf(video.durationMs) }
     var seekToMs by remember(video.id) { mutableStateOf<Long?>(null) }
     var videoWidth by remember(video.id) { mutableIntStateOf(video.width) }
@@ -629,10 +641,13 @@ private fun DouyinVideoPage(
                     isPlayingRequested = isPlaying,
                     speed = effectiveSpeed,
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT,
+                    seekToMs = seekToMs,
+                    initialPositionMs = initialResumeMs,
                     playbackClock = clock,
                     mediaMeta = trackMeta,
                     onPositionUpdate = { p, d ->
                         posMs = p
+                        if (p > 0L) onSavePosition(p)
                         if (d > 0) durMs = d
                     },
                     onSeekConsumed = { seekToMs = null },

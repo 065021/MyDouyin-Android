@@ -182,6 +182,10 @@ fun DouyinLoginScreen(
                     webViewRef = this
                 }
             },
+            onRelease = { wv ->
+                wv.stopLoading()
+                wv.destroy()
+            },
             modifier = Modifier.fillMaxSize()
         )
     }

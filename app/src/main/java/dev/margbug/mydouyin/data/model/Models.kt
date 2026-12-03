@@ -138,6 +138,11 @@ data class DyVideoListResponse(
 )
 
 @Serializable
+data class DyVideoDetailResponse(
+    val video: DyVideo
+)
+
+@Serializable
 data class DyHotItem(
     val word: String = "",
     val value: Int = 0

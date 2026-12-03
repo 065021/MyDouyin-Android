@@ -88,6 +88,10 @@ object PlaybackManager {
         }
     }
 
+    fun isSameTrack(ownerId: String, url: String, player: Player): Boolean {
+        return activeOwnerId == ownerId && currentUrl == url && player.mediaItemCount > 0
+    }
+
     fun playTrack(
         controller: MediaController,
         ownerId: String,
@@ -95,9 +99,10 @@ object PlaybackManager {
         meta: MediaTrackMeta,
         repeatMode: Int,
         speed: Float,
-        playWhenReady: Boolean
+        playWhenReady: Boolean,
+        initialPositionMs: Long = 0L
     ) {
-        val sameTrack = activeOwnerId == ownerId && currentUrl == url && controller.mediaItemCount > 0
+        val sameTrack = isSameTrack(ownerId, url, controller)
         controller.repeatMode = repeatMode
         controller.setPlaybackSpeed(speed)
 
@@ -131,7 +136,11 @@ object PlaybackManager {
             .setMediaMetadata(mdBuilder.build())
             .build()
 
-        controller.setMediaItem(item)
+        if (initialPositionMs > 0L) {
+            controller.setMediaItem(item, initialPositionMs)
+        } else {
+            controller.setMediaItem(item)
+        }
         controller.playWhenReady = playWhenReady
         controller.prepare()
         if (playWhenReady) {

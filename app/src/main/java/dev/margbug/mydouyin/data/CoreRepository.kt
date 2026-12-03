@@ -100,6 +100,9 @@ class CoreRepository {
 
     suspend fun dyHot(): List<DyHotItem> = get<DyHotResponse>("/api/dy/hot").items
 
+    suspend fun dyVideo(videoId: String): DyVideo =
+        get<DyVideoDetailResponse>("/api/dy/video?id=${enc(videoId)}").video
+
     suspend fun dyPlay(url: String, vod: Boolean = true): StreamPlayResponse =
         post("/api/dy/play", """{"url":${json.encodeToString(url)},"vod":$vod}""")
 

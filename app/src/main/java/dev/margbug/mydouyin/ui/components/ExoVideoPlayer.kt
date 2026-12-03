@@ -42,6 +42,7 @@ fun ExoVideoPlayer(
     repeatMode: Int = Player.REPEAT_MODE_ONE,
     resizeMode: Int = AspectRatioFrameLayout.RESIZE_MODE_FIT,
     seekToMs: Long? = null,
+    initialPositionMs: Long = 0L,
     playbackClock: PlaybackClock? = null,
     mediaMeta: MediaTrackMeta? = null,
     useBackgroundService: Boolean = true,
@@ -58,6 +59,12 @@ fun ExoVideoPlayer(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var isBuffering by remember { mutableStateOf(false) }
+
+    val latestSpeed by rememberUpdatedState(speed)
+    val latestOnVideoSizeChanged by rememberUpdatedState(onVideoSizeChanged)
+    val latestOnIsPlayingChanged by rememberUpdatedState(onIsPlayingChanged)
+    val latestOnEnded by rememberUpdatedState(onEnded)
+    val latestOnError by rememberUpdatedState(onError)
 
     val ownerId = remember(url) { UUID.randomUUID().toString() }
 
@@ -94,34 +101,36 @@ fun ExoVideoPlayer(
     DisposableEffect(activePlayer, isActive, ownerId) {
         val player = activePlayer
         if (player == null || !isActive) {
+            isBuffering = false
             onDispose { }
         } else {
+            isBuffering = player.playbackState == Player.STATE_BUFFERING
             val currentSize = player.videoSize
             if (currentSize.width > 0 && currentSize.height > 0) {
-                onVideoSizeChanged?.invoke(currentSize.width, currentSize.height)
+                latestOnVideoSizeChanged?.invoke(currentSize.width, currentSize.height)
             }
             val listener = object : Player.Listener {
                 override fun onPlaybackStateChanged(state: Int) {
                     isBuffering = state == Player.STATE_BUFFERING
-                    playbackClock?.sync(player.currentPosition.coerceAtLeast(0L), player.isPlaying, speed)
+                    playbackClock?.sync(player.currentPosition.coerceAtLeast(0L), player.isPlaying, latestSpeed)
                     if (state == Player.STATE_ENDED) {
-                        onEnded()
+                        latestOnEnded()
                     }
                 }
 
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    playbackClock?.sync(player.currentPosition.coerceAtLeast(0L), isPlaying, speed)
+                    playbackClock?.sync(player.currentPosition.coerceAtLeast(0L), isPlaying, latestSpeed)
                 }
 
                 override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                     if (!useBackgroundService || PlaybackManager.activeOwnerId == ownerId) {
-                        onIsPlayingChanged?.invoke(playWhenReady)
+                        latestOnIsPlayingChanged?.invoke(playWhenReady)
                     }
                 }
 
                 override fun onVideoSizeChanged(videoSize: VideoSize) {
                     if (videoSize.width > 0 && videoSize.height > 0) {
-                        onVideoSizeChanged?.invoke(videoSize.width, videoSize.height)
+                        latestOnVideoSizeChanged?.invoke(videoSize.width, videoSize.height)
                     }
                 }
 
@@ -130,13 +139,13 @@ fun ExoVideoPlayer(
                     newPosition: Player.PositionInfo,
                     reason: Int
                 ) {
-                    playbackClock?.sync(newPosition.positionMs.coerceAtLeast(0L), player.isPlaying, speed)
+                    playbackClock?.sync(newPosition.positionMs.coerceAtLeast(0L), player.isPlaying, latestSpeed)
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
                     isBuffering = false
-                    playbackClock?.sync(player.currentPosition.coerceAtLeast(0L), false, speed)
-                    onError(error.localizedMessage ?: "Playback error (${error.errorCodeName})")
+                    playbackClock?.sync(player.currentPosition.coerceAtLeast(0L), false, latestSpeed)
+                    latestOnError(error.localizedMessage ?: "Playback error (${error.errorCodeName})")
                 }
             }
             player.addListener(listener)
@@ -164,14 +173,16 @@ fun ExoVideoPlayer(
         if (!isActive) return@LaunchedEffect
 
         if (url.isNullOrBlank()) {
+            isBuffering = false
             if (!useBackgroundService || PlaybackManager.activeOwnerId == ownerId) {
                 player.stop()
                 player.clearMediaItems()
             }
             playbackClock?.sync(0L, false, speed)
         } else {
-            isBuffering = true
             if (useBackgroundService && player is MediaController) {
+                val same = PlaybackManager.isSameTrack(ownerId, url, player)
+                isBuffering = if (same) player.playbackState == Player.STATE_BUFFERING else true
                 val meta = mediaMeta ?: MediaTrackMeta(
                     id = url,
                     title = "MyDouyin",
@@ -185,13 +196,20 @@ fun ExoVideoPlayer(
                     meta = meta,
                     repeatMode = repeatMode,
                     speed = speed,
-                    playWhenReady = isPlayingRequested
+                    playWhenReady = isPlayingRequested,
+                    initialPositionMs = initialPositionMs
                 )
                 PlaybackManager.setSkipHandlers(ownerId, onSkipNext, onSkipPrevious)
             } else {
+                isBuffering = true
                 player.repeatMode = repeatMode
                 player.setPlaybackSpeed(speed)
-                player.setMediaItem(MediaItem.fromUri(url))
+                val item = MediaItem.fromUri(url)
+                if (initialPositionMs > 0L) {
+                    player.setMediaItem(item, initialPositionMs)
+                } else {
+                    player.setMediaItem(item)
+                }
                 player.prepare()
                 player.playWhenReady = isPlayingRequested
                 if (isPlayingRequested) {
@@ -235,7 +253,7 @@ fun ExoVideoPlayer(
         while (isActive && !url.isNullOrBlank()) {
             val pos = player.currentPosition.coerceAtLeast(0L)
             val dur = player.duration.coerceAtLeast(0L)
-            playbackClock?.sync(pos, player.isPlaying, speed)
+            playbackClock?.sync(pos, player.isPlaying, latestSpeed)
             onPositionUpdate(pos, dur)
             delay(250L)
         }

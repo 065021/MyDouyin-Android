@@ -38,9 +38,11 @@ fun HistoryScreen(
     val c = LocalCupertinoColors.current
     val scope = rememberCoroutineScope()
 
-    fun refreshHistory() {
+    fun refreshHistory(showSpinner: Boolean = true) {
         scope.launch {
-            state.loading = true
+            if (showSpinner && state.items.isEmpty()) {
+                state.loading = true
+            }
             runCatching { repo.hubHistory() }.onSuccess {
                 state.items = it
                 state.loaded = true
@@ -50,7 +52,7 @@ fun HistoryScreen(
     }
 
     LaunchedEffect(Unit) {
-        if (!state.loaded) refreshHistory()
+        refreshHistory(showSpinner = !state.loaded)
     }
 
     Column(

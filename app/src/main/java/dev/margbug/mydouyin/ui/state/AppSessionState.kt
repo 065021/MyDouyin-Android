@@ -62,6 +62,7 @@ class DouyinSessionState {
 
     var selectedGridVideo by mutableStateOf<DyVideo?>(null)
     var activeLiveRoom by mutableStateOf<DyVideo?>(null)
+    val savedPositions = mutableMapOf<String, Long>()
 }
 
 @Stable

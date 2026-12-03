@@ -1,5 +1,6 @@
 package dev.margbug.mydouyin.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -388,6 +389,7 @@ private fun BiliLiveOverlay(
     room: BiliLiveRoom,
     onClose: () -> Unit
 ) {
+    BackHandler { onClose() }
     var proxyUrl by remember(room.roomId) { mutableStateOf<String?>(null) }
     var routeId by remember(room.roomId) { mutableStateOf("") }
     var err by remember(room.roomId) { mutableStateOf<String?>(null) }

@@ -87,6 +87,7 @@ fun HongguoPlayerScreen(
     var videoWidth by remember { mutableIntStateOf(0) }
     var videoHeight by remember { mutableIntStateOf(0) }
     var widescreenMode by remember { mutableStateOf(false) }
+    var pendingResumeMs by remember { mutableLongStateOf(0L) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var showEpisodesSheet by remember { mutableStateOf(false) }
@@ -128,13 +129,15 @@ fun HongguoPlayerScreen(
         }
     }
 
-    fun playEpisode(ep: HgEpisode, quality: String = selectedQuality) {
+    fun playEpisode(ep: HgEpisode, quality: String = selectedQuality, resumePosMs: Long = 0L) {
         scope.launch {
             loading = true
             error = null
             releaseCurrentStream()
             proxyUrl = null
             currentEp = ep
+            pendingResumeMs = resumePosMs
+            posMs = resumePosMs
             danmakuList = emptyList()
             runCatching { repo.hgPlay(ep.id, quality) }
                 .onSuccess { res ->
@@ -248,6 +251,7 @@ fun HongguoPlayerScreen(
                         repeatMode = Player.REPEAT_MODE_OFF,
                         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT,
                         seekToMs = seekToMs,
+                        initialPositionMs = pendingResumeMs,
                         playbackClock = clock,
                         mediaMeta = trackMeta,
                         onPositionUpdate = { p, d ->
@@ -465,32 +469,49 @@ fun HongguoPlayerScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(
                                 onClick = { seekToMs = (posMs - 10_000L).coerceAtLeast(0L) },
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier.size(30.dp)
                             ) {
-                                Icon(Icons.Default.Replay10, contentDescription = "快退10秒", tint = Color.White)
+                                Icon(Icons.Default.Replay10, contentDescription = "快退10秒", tint = Color.White, modifier = Modifier.size(20.dp))
                             }
                             IconButton(
                                 onClick = { seekToMs = (posMs + 10_000L).coerceAtMost(durMs.coerceAtLeast(0L)) },
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier.size(30.dp)
                             ) {
-                                Icon(Icons.Default.Forward10, contentDescription = "快进10秒", tint = Color.White)
+                                Icon(Icons.Default.Forward10, contentDescription = "快进10秒", tint = Color.White, modifier = Modifier.size(20.dp))
                             }
                         }
-                        TextButton(onClick = { showEpisodesSheet = true }) {
-                            Icon(Icons.Default.List, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("选集 (${detail?.episodes?.size ?: 0})", color = Color.White)
+                        TextButton(
+                            onClick = { showEpisodesSheet = true },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Icon(Icons.Default.List, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(3.dp))
+                            Text("选集(${detail?.episodes?.size ?: 0})", color = Color.White, maxLines = 1, style = MaterialTheme.typography.labelMedium)
                         }
-                        TextButton(onClick = { showCommentsSheet = true }) {
-                            Icon(Icons.AutoMirrored.Filled.Comment, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("评论", color = Color.White)
+                        TextButton(
+                            onClick = { showCommentsSheet = true },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Comment, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(3.dp))
+                            Text("评论", color = Color.White, maxLines = 1, style = MaterialTheme.typography.labelMedium)
                         }
-                        TextButton(onClick = { showDanmaku = !showDanmaku }) {
-                            Text(if (showDanmaku) "弹幕开" else "弹幕关", color = if (showDanmaku) c.accent else Color.White)
+                        TextButton(
+                            onClick = { showDanmaku = !showDanmaku },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                if (showDanmaku) "弹幕" else "关弹幕",
+                                color = if (showDanmaku) c.accent else Color.White,
+                                maxLines = 1,
+                                style = MaterialTheme.typography.labelMedium
+                            )
                         }
-                        TextButton(onClick = { showSpeedPicker = true }) {
-                            Text("${speed}x", color = Color.White)
+                        TextButton(
+                            onClick = { showSpeedPicker = true },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text("${speed}x", color = Color.White, maxLines = 1, style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
@@ -503,7 +524,7 @@ fun HongguoPlayerScreen(
                     onSelect = { idx ->
                         val next = qualities[idx]
                         showQualityPicker = false
-                        currentEp?.let { playEpisode(it, next) }
+                        currentEp?.let { playEpisode(it, next, resumePosMs = posMs) }
                     },
                     onDismiss = { showQualityPicker = false }
                 )

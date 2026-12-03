@@ -69,11 +69,11 @@ fun BiliPlayerScreen(
     val context = LocalContext.current
     val activity = context as? Activity
     val scope = rememberCoroutineScope()
-    val clock = remember(initialBvid) { PlaybackClock() }
 
     var bvid by remember(initialBvid) { mutableStateOf(initialBvid) }
     var detail by remember { mutableStateOf<BiliDetailResponse?>(null) }
     var currentCid by remember { mutableLongStateOf(initialCid) }
+    val clock = remember(bvid, currentCid) { PlaybackClock() }
     var proxyUrl by remember { mutableStateOf<String?>(null) }
     var routeId by remember { mutableStateOf("") }
     var qualities by remember { mutableStateOf<List<BiliQualityOption>>(emptyList()) }
@@ -87,6 +87,7 @@ fun BiliPlayerScreen(
     var posMs by remember { mutableLongStateOf(0L) }
     var durMs by remember { mutableLongStateOf(0L) }
     var seekToMs by remember { mutableStateOf<Long?>(null) }
+    var pendingResumeMs by remember { mutableLongStateOf(0L) }
     var fullscreen by remember { mutableStateOf(false) }
     var showControls by remember { mutableStateOf(true) }
     var showComments by remember { mutableStateOf(false) }
@@ -130,13 +131,16 @@ fun BiliPlayerScreen(
         }
     }
 
-    fun loadPart(targetBvid: String, cid: Long, qn: Int) {
+    fun loadPart(targetBvid: String, cid: Long, qn: Int, resumePosMs: Long = 0L) {
         scope.launch {
             loading = true
             error = null
             releaseStream()
             proxyUrl = null
             currentCid = cid
+            pendingResumeMs = resumePosMs
+            posMs = resumePosMs
+            danmakuList = emptyList()
             runCatching { repo.biliPlay(targetBvid, cid, qn) }
                 .onSuccess { res ->
                     routeId = res.routeId
@@ -210,7 +214,8 @@ fun BiliPlayerScreen(
     val pages = detail?.pages.orEmpty()
     val currentPageIdx = pages.indexOfFirst { it.cid == currentCid }
 
-    Column(modifier = containerMod) {
+    Box(modifier = containerMod) {
+    Column(modifier = Modifier.fillMaxSize()) {
         CompositionLocalProvider(
             LocalHazeState provides playerHaze,
             LocalOnDarkMedia provides true
@@ -255,6 +260,7 @@ fun BiliPlayerScreen(
                             speed = effectiveSpeed,
                             repeatMode = Player.REPEAT_MODE_OFF,
                             seekToMs = seekToMs,
+                            initialPositionMs = pendingResumeMs,
                             playbackClock = clock,
                             mediaMeta = trackMeta,
                             onPositionUpdate = { p, d ->
@@ -434,38 +440,6 @@ fun BiliPlayerScreen(
                             }
                         }
                     }
-                }
-
-                if (showQualityPicker && qualities.isNotEmpty()) {
-                    SoftLightOptionOverlay(
-                        title = "选择视频清晰度",
-                        options = qualities.map { opt ->
-                            val tag = when {
-                                opt.needVip -> " (大会员)"
-                                opt.needLogin -> " (需登录)"
-                                else -> ""
-                            }
-                            "${opt.label}$tag" to (opt.qn == currentQn)
-                        },
-                        onSelect = { idx ->
-                            val next = qualities[idx]
-                            showQualityPicker = false
-                            loadPart(bvid, currentCid, next.qn)
-                        },
-                        onDismiss = { showQualityPicker = false }
-                    )
-                }
-
-                if (showSpeedPicker) {
-                    SoftLightOptionOverlay(
-                        title = "选择播放倍速",
-                        options = BILI_SPEED_OPTIONS.map { sp -> "${sp}x" to (sp == speed) },
-                        onSelect = { idx ->
-                            speed = BILI_SPEED_OPTIONS[idx]
-                            showSpeedPicker = false
-                        },
-                        onDismiss = { showSpeedPicker = false }
-                    )
                 }
             }
         }
@@ -656,6 +630,39 @@ fun BiliPlayerScreen(
                 }
             }
         }
+    }
+
+    if (showQualityPicker && qualities.isNotEmpty()) {
+        SoftLightOptionOverlay(
+            title = "选择视频清晰度",
+            options = qualities.map { opt ->
+                val tag = when {
+                    opt.needVip -> " (大会员)"
+                    opt.needLogin -> " (需登录)"
+                    else -> ""
+                }
+                "${opt.label}$tag" to (opt.qn == currentQn)
+            },
+            onSelect = { idx ->
+                val next = qualities[idx]
+                showQualityPicker = false
+                loadPart(bvid, currentCid, next.qn, resumePosMs = posMs)
+            },
+            onDismiss = { showQualityPicker = false }
+        )
+    }
+
+    if (showSpeedPicker) {
+        SoftLightOptionOverlay(
+            title = "选择播放倍速",
+            options = BILI_SPEED_OPTIONS.map { sp -> "${sp}x" to (sp == speed) },
+            onSelect = { idx ->
+                speed = BILI_SPEED_OPTIONS[idx]
+                showSpeedPicker = false
+            },
+            onDismiss = { showSpeedPicker = false }
+        )
+    }
     }
 
     if (showComments && detail != null) {
