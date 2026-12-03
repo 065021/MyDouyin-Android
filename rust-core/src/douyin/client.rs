@@ -641,7 +641,7 @@ impl DouyinClient {
                     continue;
                 }
                 if let Some(rm) = d.get("data") {
-                    if let Some(v) = parse_live_room(rm, false) {
+                    if let Some(v) = parse_live_room(rm, true) {
                         if seen.live_seen.insert(v.id.clone()) {
                             out.push(v);
                         }
@@ -1029,30 +1029,309 @@ fn pick_play_url(vid: &Value) -> (String, i32, i32, Vec<DyQuality>) {
     (best_url, best_w, best_h, qualities)
 }
 
+fn https_url(u: &str) -> String {
+    if let Some(rest) = u.strip_prefix("http://") {
+        format!("https://{}", rest)
+    } else {
+        u.to_string()
+    }
+}
+
+fn live_key_rank(key: &str) -> i32 {
+    match key.to_ascii_lowercase().as_str() {
+        "origin" | "origion" => 6,
+        "uhd" | "full_hd1" => 5,
+        "hd" | "hd1" => 4,
+        "sd" | "sd2" => 3,
+        "ld" | "sd1" => 2,
+        "md" => 1,
+        _ => 0,
+    }
+}
+
+fn live_sdk_name(key: &str) -> &'static str {
+    match key.to_ascii_lowercase().as_str() {
+        "origin" | "origion" => "原画",
+        "uhd" | "full_hd1" => "蓝光",
+        "hd" | "hd1" => "超清",
+        "sd" | "sd2" => "高清",
+        "ld" | "sd1" => "标清",
+        "md" => "流畅",
+        _ => "",
+    }
+}
+
+fn live_map_name(key: &str, res_names: Option<&Value>) -> String {
+    if let Some(n) = res_names
+        .and_then(|m| m.get(key))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+    {
+        return n.to_string();
+    }
+    let mapped = live_sdk_name(key);
+    if mapped.is_empty() {
+        key.to_string()
+    } else {
+        mapped.to_string()
+    }
+}
+
+fn sdk_params_h264(params_json: &str) -> bool {
+    serde_json::from_str::<Value>(params_json)
+        .ok()
+        .and_then(|v| {
+            v.get("VCodec")
+                .or_else(|| v.get("vcodec"))
+                .and_then(|x| x.as_str())
+                .map(|s| s.eq_ignore_ascii_case("h264"))
+        })
+        .unwrap_or(false)
+}
+
+#[derive(Clone)]
+struct ParsedLiveVariant {
+    name: String,
+    sdk_key: String,
+    hls: String,
+    h264: bool,
+    level: i32,
+}
+
 fn parse_live_room(rm: &Value, on_air: bool) -> Option<DyVideo> {
     let status = rm.get("status").and_then(|v| v.as_i64()).unwrap_or(0);
     if !on_air && status != 2 {
         return None;
     }
-    let id = str_field(rm, "id_str");
+    let mut id = id_field(rm, "id_str");
+    if id.is_empty() {
+        id = id_field(rm, "id");
+    }
     let title = str_field(rm, "title");
     let cover = rm.get("cover").map(first_url).unwrap_or_default();
     let owner = rm.get("owner").unwrap_or(&Value::Null);
     let author = str_field(owner, "nickname");
     let author_id = str_field(owner, "sec_uid");
-    let web_rid = str_field(owner, "web_rid");
+    let mut web_rid = id_field(owner, "web_rid");
+    if web_rid.is_empty() {
+        web_rid = id_field(rm, "web_rid");
+    }
     let avatar = owner.get("avatar_thumb").map(first_url).unwrap_or_default();
-    let viewers = rm.pointer("/stats/user_count_str").and_then(|v| v.as_str()).unwrap_or("").to_string();
-
-    let hls = rm
-        .pointer("/stream_url/hls_pull_url")
+    let viewers = rm
+        .pointer("/stats/user_count_str")
         .and_then(|v| v.as_str())
         .unwrap_or("")
-        .replace("http://", "https://");
+        .to_string();
 
-    if hls.is_empty() {
+    let stream = rm.get("stream_url").unwrap_or(&Value::Null);
+    let res_names = stream.get("resolution_name");
+    let sdk_data_raw = stream
+        .pointer("/live_core_sdk_data/pull_data/stream_data")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let sdk_data_val: Option<Value> = if sdk_data_raw.is_empty() {
+        None
+    } else {
+        serde_json::from_str::<Value>(sdk_data_raw).ok()
+    };
+    let sdk_map = sdk_data_val
+        .as_ref()
+        .and_then(|v| v.get("data"))
+        .and_then(|v| v.as_object());
+
+    let mut variants: Vec<ParsedLiveVariant> = Vec::new();
+    let mut extract_sdk_variant = |name: String, key: &str, level: i32, entry: &Value| {
+        let main = entry.get("main").unwrap_or(&Value::Null);
+        let backup = entry.get("backup").unwrap_or(&Value::Null);
+        let main_hls = https_url(&str_field(main, "hls"));
+        let backup_hls = https_url(&str_field(backup, "hls"));
+        let main_h264 = sdk_params_h264(&str_field(main, "sdk_params"));
+        let backup_h264 = sdk_params_h264(&str_field(backup, "sdk_params"));
+        let (chosen_hls, is_h264) = if !main_hls.is_empty() && (main_h264 || backup_hls.is_empty() || !backup_h264) {
+            (main_hls, main_h264)
+        } else if !backup_hls.is_empty() {
+            (backup_hls, backup_h264)
+        } else {
+            return;
+        };
+        variants.push(ParsedLiveVariant {
+            name,
+            sdk_key: key.to_string(),
+            hls: chosen_hls,
+            h264: is_h264,
+            level,
+        });
+    };
+
+    if let (Some(q_arr), Some(data_map)) = (
+        stream
+            .pointer("/live_core_sdk_data/pull_data/options/qualities")
+            .and_then(|v| v.as_array()),
+        sdk_map,
+    ) {
+        for q in q_arr {
+            let sdk_key = str_field(q, "sdk_key");
+            if sdk_key.is_empty() || sdk_key.eq_ignore_ascii_case("ao") {
+                continue;
+            }
+            if let Some(entry) = data_map.get(&sdk_key) {
+                let raw_name = str_field(q, "name");
+                let name = if raw_name.is_empty() {
+                    live_map_name(&sdk_key, res_names)
+                } else {
+                    raw_name
+                };
+                let level = q.get("level").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+                extract_sdk_variant(name, &sdk_key, level, entry);
+            }
+        }
+    }
+
+    if variants.is_empty() {
+        if let Some(data_map) = sdk_map {
+            for (sdk_key, entry) in data_map {
+                if sdk_key.eq_ignore_ascii_case("ao") {
+                    continue;
+                }
+                let name = live_map_name(sdk_key, res_names);
+                extract_sdk_variant(name, sdk_key, live_key_rank(sdk_key), entry);
+            }
+        }
+    }
+
+    if variants.is_empty() {
+        if let Some(hls_map) = stream.get("hls_pull_url_map").and_then(|v| v.as_object()) {
+            for (sdk_key, val) in hls_map {
+                if sdk_key.eq_ignore_ascii_case("ao") {
+                    continue;
+                }
+                let u = https_url(val.as_str().unwrap_or(""));
+                if u.is_empty() {
+                    continue;
+                }
+                variants.push(ParsedLiveVariant {
+                    name: live_map_name(sdk_key, res_names),
+                    sdk_key: sdk_key.clone(),
+                    hls: u,
+                    h264: false,
+                    level: live_key_rank(sdk_key),
+                });
+            }
+        }
+    }
+
+    variants.sort_by(|a, b| {
+        b.level
+            .cmp(&a.level)
+            .then_with(|| live_key_rank(&b.sdk_key).cmp(&live_key_rank(&a.sdk_key)))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+
+    let mut dedup: Vec<ParsedLiveVariant> = Vec::with_capacity(variants.len());
+    let mut seen_names: HashMap<String, usize> = HashMap::new();
+    for v in variants {
+        if let Some(&idx) = seen_names.get(&v.name) {
+            if !dedup[idx].h264 && v.h264 {
+                dedup[idx] = v;
+            }
+            continue;
+        }
+        seen_names.insert(v.name.clone(), dedup.len());
+        dedup.push(v);
+    }
+
+    let def_name = stream
+        .pointer("/live_core_sdk_data/pull_data/options/default_quality/name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let def_sdk_key = stream
+        .pointer("/live_core_sdk_data/pull_data/options/default_quality/sdk_key")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+
+    let mut default_quality = String::new();
+    let mut default_hls = String::new();
+    if !def_name.is_empty() || !def_sdk_key.is_empty() {
+        for st in &dedup {
+            if (!def_name.is_empty() && st.name == def_name)
+                || (!def_sdk_key.is_empty() && st.sdk_key == def_sdk_key)
+            {
+                default_quality = st.name.clone();
+                default_hls = st.hls.clone();
+                break;
+            }
+        }
+        if default_quality.is_empty() {
+            default_quality = def_name.to_string();
+        }
+    }
+
+    let h264_default_hls = dedup
+        .iter()
+        .find(|st| {
+            st.h264
+                && ((!def_name.is_empty() && st.name == def_name)
+                    || (!def_sdk_key.is_empty() && st.sdk_key == def_sdk_key))
+        })
+        .map(|st| st.hls.clone())
+        .unwrap_or_default();
+    let h264_best_hls = dedup
+        .iter()
+        .find(|st| st.h264)
+        .map(|st| st.hls.clone())
+        .unwrap_or_default();
+
+    let map_fallback = stream
+        .get("hls_pull_url_map")
+        .and_then(|m| m.as_object())
+        .and_then(|m| {
+            ["HD1", "SD2", "FULL_HD1", "ORIGION", "ORIGIN", "SD1"]
+                .iter()
+                .find_map(|k| m.get(*k).and_then(|x| x.as_str()).filter(|s| !s.is_empty()))
+        })
+        .map(https_url)
+        .unwrap_or_default();
+    let raw_hls = https_url(
+        stream
+            .get("hls_pull_url")
+            .and_then(|v| v.as_str())
+            .unwrap_or(""),
+    );
+
+    let chosen_hls = if !h264_default_hls.is_empty() {
+        h264_default_hls
+    } else if !h264_best_hls.is_empty() {
+        h264_best_hls
+    } else if !default_hls.is_empty() {
+        default_hls
+    } else if !map_fallback.is_empty() {
+        map_fallback
+    } else if !raw_hls.is_empty() {
+        raw_hls
+    } else {
+        dedup.first().map(|st| st.hls.clone()).unwrap_or_default()
+    };
+
+    if chosen_hls.is_empty() {
         return None;
     }
+
+    if default_quality.is_empty() {
+        default_quality = dedup
+            .iter()
+            .find(|st| st.hls == chosen_hls)
+            .map(|st| st.name.clone())
+            .unwrap_or_else(|| "原画".to_string());
+    }
+
+    let qualities: Vec<DyQuality> = dedup
+        .into_iter()
+        .map(|st| DyQuality {
+            name: st.name,
+            play_url: st.hls,
+            size: 0,
+        })
+        .collect();
 
     Some(DyVideo {
         id: format!("live:{}", id),
@@ -1060,7 +1339,7 @@ fn parse_live_room(rm: &Value, on_air: bool) -> Option<DyVideo> {
         author,
         author_id,
         author_uid: String::new(),
-        play_url: hls.clone(),
+        play_url: chosen_hls.clone(),
         width: 0,
         height: 0,
         duration_ms: 0,
@@ -1079,11 +1358,11 @@ fn parse_live_room(rm: &Value, on_air: bool) -> Option<DyVideo> {
         live: Some(DyLiveInfo {
             room_id: id,
             web_rid,
-            hls,
-            default_quality: "原画".to_string(),
+            hls: chosen_hls,
+            default_quality,
             viewers,
         }),
-        qualities: Vec::new(),
+        qualities,
     })
 }
 
@@ -1146,4 +1425,97 @@ fn to_base36(mut n: u64) -> String {
 
 fn url_enc(s: &str) -> String {
     form_urlencoded::byte_serialize(s.as_bytes()).collect()
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn live_room_parses_feed_status_zero_when_on_air() {
+        let rm = json!({
+            "id_str": "73500112233",
+            "status": 0,
+            "title": "测试直播间",
+            "cover": { "url_list": ["https://p3.douyinpic.com/cover.jpg"] },
+            "owner": {
+                "nickname": "主播A",
+                "sec_uid": "sec-123",
+                "web_rid": "889900",
+                "avatar_thumb": { "url_list": ["https://p3.douyinpic.com/avatar.jpg"] }
+            },
+            "stats": { "user_count_str": "1.2万" },
+            "stream_url": {
+                "hls_pull_url_map": {
+                    "HD1": "http://pull-hls.douyincdn.com/live/stream_hd.m3u8"
+                }
+            }
+        });
+        assert!(parse_live_room(&rm, false).is_none());
+        let parsed = parse_live_room(&rm, true).expect("on_air room with status 0 should parse");
+        assert_eq!(parsed.id, "live:73500112233");
+        assert!(parsed.is_live);
+        let live = parsed.live.expect("live info");
+        assert_eq!(live.web_rid, "889900");
+        assert_eq!(live.hls, "https://pull-hls.douyincdn.com/live/stream_hd.m3u8");
+    }
+
+    #[test]
+    fn live_room_prefers_h264_over_hevc_and_skips_audio_only() {
+        let sdk_data = serde_json::json!({
+            "data": {
+                "origin": {
+                    "main": {
+                        "hls": "http://cdn.example.com/origin_h265.m3u8",
+                        "sdk_params": r#"{"VCodec":"h265"}"#
+                    },
+                    "backup": {
+                        "hls": "http://cdn.example.com/origin_h264_bak.m3u8",
+                        "sdk_params": r#"{"VCodec":"h264"}"#
+                    }
+                },
+                "hd": {
+                    "main": {
+                        "hls": "http://cdn.example.com/hd_h264.m3u8",
+                        "sdk_params": r#"{"VCodec":"h264"}"#
+                    }
+                },
+                "ao": {
+                    "main": {
+                        "hls": "http://cdn.example.com/audio_only.m3u8",
+                        "sdk_params": r#"{"VCodec":"h264"}"#
+                    }
+                }
+            }
+        })
+        .to_string();
+
+        let rm = json!({
+            "id_str": "73500999",
+            "status": 2,
+            "title": "SDK流测试",
+            "owner": { "nickname": "主播B", "sec_uid": "sec-b", "web_rid": "112233" },
+            "stream_url": {
+                "live_core_sdk_data": {
+                    "pull_data": {
+                        "options": {
+                            "default_quality": { "name": "原画", "sdk_key": "origin" },
+                            "qualities": [
+                                { "name": "原画", "sdk_key": "origin", "level": 6 },
+                                { "name": "超清", "sdk_key": "hd", "level": 4 },
+                                { "name": "仅听", "sdk_key": "ao", "level": 0 }
+                            ]
+                        },
+                        "stream_data": sdk_data
+                    }
+                }
+            }
+        });
+        let parsed = parse_live_room(&rm, true).expect("sdk stream room");
+        let live = parsed.live.expect("live");
+        assert_eq!(live.hls, "https://cdn.example.com/origin_h264_bak.m3u8");
+        assert_eq!(parsed.qualities.len(), 2);
+        assert!(parsed.qualities.iter().all(|q| q.name != "仅听"));
+    }
 }

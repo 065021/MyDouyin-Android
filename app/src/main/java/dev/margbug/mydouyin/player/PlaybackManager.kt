@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -130,11 +131,14 @@ object PlaybackManager {
             runCatching { Uri.parse(meta.artworkUrl) }.onSuccess { mdBuilder.setArtworkUri(it) }
         }
 
-        val item = MediaItem.Builder()
+        val itemBuilder = MediaItem.Builder()
             .setMediaId(meta.id.ifBlank { url })
             .setUri(url)
             .setMediaMetadata(mdBuilder.build())
-            .build()
+        if (url.substringBefore('?').endsWith(".m3u8", ignoreCase = true)) {
+            itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+        }
+        val item = itemBuilder.build()
 
         if (initialPositionMs > 0L) {
             controller.setMediaItem(item, initialPositionMs)

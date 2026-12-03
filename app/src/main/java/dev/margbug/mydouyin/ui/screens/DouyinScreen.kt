@@ -19,6 +19,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -58,6 +59,7 @@ import dev.margbug.mydouyin.core.DouyinWebBridge
 import dev.margbug.mydouyin.data.AppSettings
 import dev.margbug.mydouyin.data.CoreRepository
 import dev.margbug.mydouyin.data.model.DanmakuItem
+import dev.margbug.mydouyin.data.model.DyQuality
 import dev.margbug.mydouyin.data.model.DyVideo
 import dev.margbug.mydouyin.data.model.HubHistoryItem
 import dev.margbug.mydouyin.player.MediaTrackMeta
@@ -130,15 +132,34 @@ fun DouyinScreen(
     }
 
     fun loadLive(reset: Boolean) {
+        if (state.liveLoading && !reset) return
         scope.launch {
             state.liveLoading = true
+            state.liveError = null
             runCatching { repo.dyLiveList(reset = reset) }
-                .onSuccess {
-                    state.liveRooms = it
+                .onSuccess { list ->
+                    if (reset) {
+                        state.liveRooms = list
+                        state.liveGridState.scrollToItem(0)
+                    } else {
+                        val seen = state.liveRooms.mapTo(HashSet()) { it.id }
+                        state.liveRooms = state.liveRooms + list.filter { it.id !in seen }
+                    }
                     state.liveLoaded = true
-                    if (reset) state.liveGridState.scrollToItem(0)
                 }
+                .onFailure { state.liveError = it.message }
             state.liveLoading = false
+        }
+    }
+
+    LaunchedEffect(state.liveGridState, state.liveRooms.size, state.activeTab) {
+        if (state.activeTab == DouyinSubTab.LIVE && state.liveRooms.isNotEmpty()) {
+            snapshotFlow { state.liveGridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+                .collect { lastIdx ->
+                    if (lastIdx >= state.liveRooms.size - 4 && !state.liveLoading) {
+                        loadLive(reset = false)
+                    }
+                }
         }
     }
 
@@ -291,25 +312,78 @@ fun DouyinScreen(
             }
             DouyinSubTab.LIVE -> {
                 Box(modifier = Modifier.fillMaxSize().background(c.background)) {
-                    if (state.liveLoading && state.liveRooms.isEmpty()) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = c.accent)
+                    when {
+                        state.liveLoading && state.liveRooms.isEmpty() -> {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(color = c.accent)
+                            }
                         }
-                    } else {
-                        LazyVerticalGrid(
-                            state = state.liveGridState,
-                            columns = GridCells.Fixed(2),
-                            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = gridTopPad, bottom = floatingBottomPad),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            items(state.liveRooms, key = { it.id }) { room ->
-                                DouyinVideoCard(
-                                    item = room,
-                                    badge = "LIVE ${room.live?.viewers.orEmpty()}".trim(),
-                                    onClick = { state.activeLiveRoom = room }
+                        state.liveError != null && state.liveRooms.isEmpty() -> {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.align(Alignment.Center).padding(24.dp)
+                            ) {
+                                Text(
+                                    text = state.liveError ?: "直播列表加载失败",
+                                    color = c.secondaryLabel,
+                                    style = MaterialTheme.typography.bodyMedium
                                 )
+                                Button(
+                                    onClick = { loadLive(reset = true) },
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = c.accent)
+                                ) { Text("重试") }
+                            }
+                        }
+                        state.liveRooms.isEmpty() -> {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.align(Alignment.Center).padding(24.dp)
+                            ) {
+                                Text(
+                                    text = "暂无推荐直播间",
+                                    color = c.secondaryLabel,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Button(
+                                    onClick = { loadLive(reset = true) },
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = c.accent)
+                                ) { Text("刷新直播") }
+                            }
+                        }
+                        else -> {
+                            LazyVerticalGrid(
+                                state = state.liveGridState,
+                                columns = GridCells.Fixed(2),
+                                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = gridTopPad, bottom = floatingBottomPad),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                items(state.liveRooms, key = { it.id }) { room ->
+                                    DouyinVideoCard(
+                                        item = room,
+                                        badge = "LIVE ${room.live?.viewers.orEmpty()}".trim(),
+                                        onClick = { state.activeLiveRoom = room }
+                                    )
+                                }
+                                item(span = { GridItemSpan(maxLineSpan) }) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                                    ) {
+                                        if (state.liveLoading) {
+                                            CircularProgressIndicator(color = c.accent, modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
+                                        } else {
+                                            TextButton(onClick = { loadLive(reset = false) }) {
+                                                Text("加载更多直播", color = c.systemBlue)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -551,12 +625,25 @@ private fun DouyinVideoPage(
     }
 
     LaunchedEffect(isActive, video.id) {
-        if (isActive && proxyUrl == null && !video.isAlbum && video.playUrl.isNotBlank()) {
+        if (isActive && proxyUrl == null && !video.isAlbum && (video.isLive || video.playUrl.isNotBlank())) {
             playError = null
-            runCatching { repo.dyPlay(video.playUrl, vod = true) }
-                .onSuccess { res ->
-                    routeId = res.routeId
-                    proxyUrl = res.proxyUrl
+            val playTask = if (video.isLive) {
+                val webRid = video.live?.webRid.orEmpty()
+                val hlsFallback = video.live?.hls.orEmpty().ifBlank { video.playUrl }
+                runCatching {
+                    val res = repo.dyLivePlay(webRid, hlsFallback)
+                    res.routeId to res.proxyUrl
+                }
+            } else {
+                runCatching {
+                    val res = repo.dyPlay(video.playUrl, vod = true)
+                    res.routeId to res.proxyUrl
+                }
+            }
+            playTask
+                .onSuccess { (rid, url) ->
+                    routeId = rid
+                    proxyUrl = url
                     repo.saveHistory(
                         HubHistoryItem(
                             src = "douyin",
@@ -570,7 +657,7 @@ private fun DouyinVideoPage(
                 }
                 .onFailure { playError = it.message }
         }
-        if (isActive && danmakuList.isEmpty() && !video.isAlbum) {
+        if (isActive && danmakuList.isEmpty() && !video.isAlbum && !video.isLive) {
             runCatching { repo.dyDanmaku(video.id, video.durationMs.coerceAtLeast(30_000L)) }
                 .onSuccess { danmakuList = it }
         }
@@ -667,6 +754,7 @@ private fun DouyinVideoPage(
                     isActive = isActive,
                     isPlayingRequested = isPlaying,
                     speed = effectiveSpeed,
+                    repeatMode = if (video.isLive) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE,
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT,
                     seekToMs = seekToMs,
                     initialPositionMs = initialResumeMs,
@@ -1114,11 +1202,17 @@ private fun DouyinLivePlayerOverlay(
 ) {
     val c = LocalCupertinoColors.current
     val activity = LocalContext.current as? Activity
+    val scope = rememberCoroutineScope()
     var fullscreen by remember { mutableStateOf(false) }
     var showControls by remember { mutableStateOf(true) }
     var isPlaying by remember(room.id) { mutableStateOf(true) }
     var proxyUrl by remember(room.id) { mutableStateOf<String?>(null) }
     var routeId by remember(room.id) { mutableStateOf("") }
+    var liveQualities by remember(room.id) { mutableStateOf<List<DyQuality>>(room.qualities) }
+    var activeQuality by remember(room.id) {
+        mutableStateOf(room.live?.defaultQuality.orEmpty().ifBlank { room.qualities.firstOrNull()?.name.orEmpty() })
+    }
+    var showQualityPicker by remember(room.id) { mutableStateOf(false) }
     var err by remember(room.id) { mutableStateOf<String?>(null) }
     var reloadTrigger by remember(room.id) { mutableIntStateOf(0) }
 
@@ -1137,6 +1231,24 @@ private fun DouyinLivePlayerOverlay(
             } else {
                 controller.show(WindowInsetsCompat.Type.systemBars())
             }
+        }
+    }
+
+    fun switchLiveQuality(q: DyQuality) {
+        scope.launch {
+            err = null
+            val oldRid = routeId
+            routeId = ""
+            proxyUrl = null
+            activeQuality = q.name
+            if (oldRid.isNotBlank()) repo.releaseStream(oldRid)
+            runCatching { repo.dyLivePlay(room.live?.webRid.orEmpty(), q.playUrl, forceDirect = true) }
+                .onSuccess { res ->
+                    routeId = res.routeId
+                    proxyUrl = res.proxyUrl
+                    isPlaying = true
+                }
+                .onFailure { err = it.message }
         }
     }
 
@@ -1160,15 +1272,30 @@ private fun DouyinLivePlayerOverlay(
 
     LaunchedEffect(room.id, reloadTrigger) {
         err = null
+        val oldRid = routeId
+        if (oldRid.isNotBlank()) {
+            routeId = ""
+            repo.releaseStream(oldRid)
+        }
+        proxyUrl = null
         val webRid = room.live?.webRid.orEmpty()
-        if (webRid.isBlank()) {
-            err = "缺少直播间 WebRID"
+        val hlsFallback = room.live?.hls.orEmpty().ifBlank { room.playUrl }
+        if (webRid.isBlank() && hlsFallback.isBlank()) {
+            err = "缺少直播间拉流地址"
             return@LaunchedEffect
         }
-        runCatching { repo.dyLivePlay(webRid) }
+        runCatching { repo.dyLivePlay(webRid, hlsFallback) }
             .onSuccess { res ->
                 routeId = res.routeId
                 proxyUrl = res.proxyUrl
+                val qs = res.video?.qualities.orEmpty()
+                if (qs.isNotEmpty()) {
+                    liveQualities = qs
+                }
+                val defQ = res.video?.live?.defaultQuality.orEmpty()
+                if (defQ.isNotBlank()) {
+                    activeQuality = defQ
+                }
             }
             .onFailure { err = it.message }
     }
@@ -1201,11 +1328,20 @@ private fun DouyinLivePlayerOverlay(
                 onError = { err = it },
                 modifier = Modifier.fillMaxSize()
             )
-        } else if (err == null) {
-            CircularProgressIndicator(color = Color.White, modifier = Modifier.align(Alignment.Center))
+        } else {
+            AsyncImage(
+                model = CoreManager.imageUrl("dy", room.cover.ifBlank { room.poster }),
+                contentDescription = room.desc,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
+            if (err == null) {
+                Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)))
+                CircularProgressIndicator(color = Color.White, modifier = Modifier.align(Alignment.Center))
+            }
         }
 
-        if (!isPlaying && err == null) {
+        if (!isPlaying && err == null && proxyUrl != null) {
             SoftLightSurface(
                 shape = CircleShape,
                 onDarkMedia = true,
@@ -1244,6 +1380,15 @@ private fun DouyinLivePlayerOverlay(
                         Text(room.author, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(room.desc, color = Color.White.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                     }
+                    if (liveQualities.size > 1) {
+                        TextButton(onClick = { showQualityPicker = true }) {
+                            Text(
+                                text = activeQuality.ifBlank { "画质" },
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
                     IconButton(onClick = { setFullscreen(!fullscreen) }) {
                         Icon(
                             imageVector = if (fullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
@@ -1253,6 +1398,21 @@ private fun DouyinLivePlayerOverlay(
                     }
                 }
             }
+        }
+
+        if (showQualityPicker && liveQualities.isNotEmpty()) {
+            SoftLightOptionOverlay(
+                title = "选择直播清晰度",
+                options = liveQualities.map { q -> q.name to (q.name == activeQuality) },
+                onSelect = { idx ->
+                    val next = liveQualities[idx]
+                    showQualityPicker = false
+                    if (next.name != activeQuality) {
+                        switchLiveQuality(next)
+                    }
+                },
+                onDismiss = { showQualityPicker = false }
+            )
         }
 
         if (err != null) {

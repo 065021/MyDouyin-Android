@@ -17,6 +17,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
@@ -204,7 +205,11 @@ fun ExoVideoPlayer(
                 isBuffering = true
                 player.repeatMode = repeatMode
                 player.setPlaybackSpeed(speed)
-                val item = MediaItem.fromUri(url)
+                val itemBuilder = MediaItem.Builder().setUri(url)
+                if (url.substringBefore('?').endsWith(".m3u8", ignoreCase = true)) {
+                    itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+                }
+                val item = itemBuilder.build()
                 if (initialPositionMs > 0L) {
                     player.setMediaItem(item, initialPositionMs)
                 } else {

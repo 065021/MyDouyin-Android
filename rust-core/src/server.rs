@@ -20,7 +20,7 @@ use tokio::sync::oneshot;
 use crate::bili::client::{home_partitions, rank_categories, BiliClient, BILI_UA};
 use crate::douyin::client::{dy_tabs, DouyinClient, DyCookie, DOUYIN_UA};
 use crate::hub::{HistoryItem, HistoryStore};
-use crate::proxy::{handle_stream_file, handle_stream_seg, StreamRegistry};
+use crate::proxy::{handle_stream_file, handle_stream_seg, handle_stream_seg_leaf, StreamRegistry};
 
 pub struct CoreStateInner {
     pub port: u16,
@@ -179,6 +179,7 @@ fn build_router(state: AppState) -> Router {
 
     Router::new()
         .merge(api)
+        .route("/stream/:id/seg/*leaf", get(handle_stream_seg_leaf))
         .route("/stream/:id/seg", get(handle_stream_seg))
         .route("/stream/:id/:leaf", get(handle_stream_file))
         .with_state(state)
@@ -423,26 +424,64 @@ async fn handle_dy_live_list(State(st): State<AppState>, Query(q): Query<ResetQu
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct DyLivePlayReq {
+    #[serde(default)]
     web_rid: String,
+    #[serde(default)]
+    hls_url: String,
+    #[serde(default)]
+    force_direct: bool,
 }
 
 async fn handle_dy_live_play(State(st): State<AppState>, Json(req): Json<DyLivePlayReq>) -> Response {
-    match st.dy.live_room(req.web_rid.trim()).await {
-        Ok(v) => {
-            let hls = v.live.as_ref().map(|l| l.hls.clone()).unwrap_or_default();
-            if hls.is_empty() {
+    let web_rid = req.web_rid.trim();
+    let fallback_hls = req.hls_url.trim();
+    let referer = if web_rid.is_empty() {
+        "https://live.douyin.com/".to_string()
+    } else {
+        format!("https://live.douyin.com/{}", web_rid)
+    };
+    let headers = HashMap::from([
+        ("Referer".to_string(), referer),
+        ("Origin".to_string(), "https://live.douyin.com".to_string()),
+        ("User-Agent".to_string(), DOUYIN_UA.to_string()),
+    ]);
+    let base = format!("http://127.0.0.1:{}", st.port);
+
+    if req.force_direct && !fallback_hls.is_empty() {
+        let (route_id, proxy_url) = st.streams.register_direct(&base, fallback_hls.to_string(), headers);
+        return Json(json!({ "routeId": route_id, "proxyUrl": proxy_url })).into_response();
+    }
+
+    if !web_rid.is_empty() {
+        match st.dy.live_room(web_rid).await {
+            Ok(v) => {
+                let hls = v.live.as_ref().map(|l| l.hls.clone()).unwrap_or_default();
+                if !hls.is_empty() {
+                    let (route_id, proxy_url) = st.streams.register_direct(&base, hls, headers);
+                    return Json(json!({ "routeId": route_id, "proxyUrl": proxy_url, "video": v })).into_response();
+                }
+                if !fallback_hls.is_empty() {
+                    let (route_id, proxy_url) = st.streams.register_direct(&base, fallback_hls.to_string(), headers);
+                    return Json(json!({ "routeId": route_id, "proxyUrl": proxy_url, "video": v })).into_response();
+                }
                 return err_json(StatusCode::BAD_GATEWAY, "no live hls");
             }
-            let headers = HashMap::from([
-                ("Referer".to_string(), format!("https://live.douyin.com/{}", req.web_rid.trim())),
-                ("User-Agent".to_string(), DOUYIN_UA.to_string()),
-            ]);
-            let base = format!("http://127.0.0.1:{}", st.port);
-            let (route_id, proxy_url) = st.streams.register_direct(&base, hls, headers);
-            Json(json!({ "routeId": route_id, "proxyUrl": proxy_url, "video": v })).into_response()
+            Err(e) => {
+                if !fallback_hls.is_empty() {
+                    let (route_id, proxy_url) = st.streams.register_direct(&base, fallback_hls.to_string(), headers);
+                    return Json(json!({ "routeId": route_id, "proxyUrl": proxy_url })).into_response();
+                }
+                return err_json(StatusCode::BAD_GATEWAY, e);
+            }
         }
-        Err(e) => err_json(StatusCode::BAD_GATEWAY, e),
     }
+
+    if !fallback_hls.is_empty() {
+        let (route_id, proxy_url) = st.streams.register_direct(&base, fallback_hls.to_string(), headers);
+        return Json(json!({ "routeId": route_id, "proxyUrl": proxy_url })).into_response();
+    }
+
+    err_json(StatusCode::BAD_GATEWAY, "no live stream url")
 }
 
 #[derive(Deserialize)]

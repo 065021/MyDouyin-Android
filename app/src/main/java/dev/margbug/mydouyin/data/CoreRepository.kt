@@ -118,8 +118,14 @@ class CoreRepository {
     suspend fun dyLiveList(reset: Boolean = false): List<DyVideo> =
         get<DyVideoListResponse>("/api/dy/live/list?reset=${if (reset) 1 else 0}").items
 
-    suspend fun dyLivePlay(webRid: String): DyLivePlayResponse =
-        post("/api/dy/live/play", """{"webRid":${json.encodeToString(webRid)}}""")
+    suspend fun dyLivePlay(
+        webRid: String,
+        hlsUrl: String = "",
+        forceDirect: Boolean = false
+    ): DyLivePlayResponse = post(
+        "/api/dy/live/play",
+        """{"webRid":${json.encodeToString(webRid)},"hlsUrl":${json.encodeToString(hlsUrl)},"forceDirect":$forceDirect}"""
+    )
 
     suspend fun dySelf(): DySelfResponse = get("/api/dy/self")
 

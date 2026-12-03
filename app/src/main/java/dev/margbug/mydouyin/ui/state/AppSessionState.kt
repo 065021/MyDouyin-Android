@@ -59,6 +59,7 @@ class DouyinSessionState {
     var liveRooms by mutableStateOf<List<DyVideo>>(emptyList())
     var liveLoaded by mutableStateOf(false)
     var liveLoading by mutableStateOf(false)
+    var liveError by mutableStateOf<String?>(null)
     val liveGridState = LazyGridState()
 
     var selectedGridVideo by mutableStateOf<DyVideo?>(null)

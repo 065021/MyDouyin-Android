@@ -173,6 +173,24 @@ pub async fn handle_stream_seg(
     Query(q): Query<SegQuery>,
     req_headers: HeaderMap,
 ) -> Response {
+    proxy_segment(st, id, q, req_headers).await
+}
+
+pub async fn handle_stream_seg_leaf(
+    State(st): State<AppState>,
+    AxumPath((id, _leaf)): AxumPath<(String, String)>,
+    Query(q): Query<SegQuery>,
+    req_headers: HeaderMap,
+) -> Response {
+    proxy_segment(st, id, q, req_headers).await
+}
+
+async fn proxy_segment(
+    st: AppState,
+    id: String,
+    q: SegQuery,
+    req_headers: HeaderMap,
+) -> Response {
     let Some(route) = st.streams.get(&id) else {
         return (StatusCode::NOT_FOUND, "stream route expired").into_response();
     };
@@ -206,13 +224,21 @@ async fn forward_upstream(
     req_headers: &HeaderMap,
     hls_rewrite_ctx: Option<(&str, &str)>,
 ) -> Response {
+    let is_m3u8_url = target_url
+        .split('?')
+        .next()
+        .unwrap_or("")
+        .to_lowercase()
+        .ends_with(".m3u8");
     let mut req = http.get(target_url);
     for (k, v) in custom_headers {
         req = req.header(k.as_str(), v.as_str());
     }
-    if let Some(range) = req_headers.get(axum::http::header::RANGE) {
-        if let Ok(r_str) = range.to_str() {
-            req = req.header("Range", r_str);
+    if !is_m3u8_url {
+        if let Some(range) = req_headers.get(axum::http::header::RANGE) {
+            if let Ok(r_str) = range.to_str() {
+                req = req.header("Range", r_str);
+            }
         }
     }
     let resp = match req.send().await {
@@ -229,7 +255,7 @@ async fn forward_upstream(
         .to_string();
 
     if let Some((base_url, route_id)) = hls_rewrite_ctx {
-        if ct.to_lowercase().contains("mpegurl") || target_url.split('?').next().unwrap_or("").ends_with(".m3u8") {
+        if status.is_success() && (ct.to_lowercase().contains("mpegurl") || is_m3u8_url) {
             let final_url = resp.url().clone();
             let text = resp.text().await.unwrap_or_default();
             let rewritten = rewrite_m3u8(&text, &final_url, base_url, route_id);
@@ -288,10 +314,27 @@ fn rewrite_m3u8(body: &str, base: &Url, proxy_base: &str, route_id: &str) -> Str
     out
 }
 
+fn safe_seg_leaf(resolved: &str) -> String {
+    let path_str = Url::parse(resolved)
+        .map(|u| u.path().to_string())
+        .unwrap_or_else(|_| resolved.split('?').next().unwrap_or("").to_string());
+    let seg = path_str.rsplit('/').next().unwrap_or("").trim();
+    let clean: String = seg
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '_' || *c == '-')
+        .collect();
+    if clean.is_empty() || !clean.contains('.') {
+        "chunk.ts".to_string()
+    } else {
+        clean
+    }
+}
+
 fn proxify_uri(base: &Url, raw: &str, proxy_base: &str, route_id: &str) -> String {
     let resolved = base.join(raw).map(|u| u.to_string()).unwrap_or_else(|_| raw.to_string());
+    let leaf = safe_seg_leaf(&resolved);
     let enc: String = url::form_urlencoded::byte_serialize(resolved.as_bytes()).collect();
-    format!("{}/stream/{}/seg?u={}", proxy_base, route_id, enc)
+    format!("{}/stream/{}/seg/{}?u={}", proxy_base, route_id, leaf, enc)
 }
 
 pub fn build_dash_mpd(duration_ms: i64, video: &DashTrackSpec, audio: Option<&DashTrackSpec>) -> String {
@@ -383,5 +426,15 @@ mod tests {
         assert!(mpd.contains("<BaseURL>video</BaseURL>"));
         assert!(mpd.contains("<BaseURL>audio</BaseURL>"));
         assert!(mpd.contains(r#"indexRange="981-1500""#));
+    }
+
+    #[test]
+    fn test_rewrite_m3u8_preserves_extensions() {
+        let base = Url::parse("https://pull-hls.example.com/live/stream.m3u8?auth=1").unwrap();
+        let playlist = "#EXTM3U\n#EXTINF:2.0,\nseg001.ts?t=123\n#EXT-X-MAP:URI=\"init.mp4\"\nsub/index.m3u8?k=2\n";
+        let rewritten = rewrite_m3u8(playlist, &base, "http://127.0.0.1:18080", "rs-9");
+        assert!(rewritten.contains("http://127.0.0.1:18080/stream/rs-9/seg/seg001.ts?u="));
+        assert!(rewritten.contains("http://127.0.0.1:18080/stream/rs-9/seg/init.mp4?u="));
+        assert!(rewritten.contains("http://127.0.0.1:18080/stream/rs-9/seg/index.m3u8?u="));
     }
 }
