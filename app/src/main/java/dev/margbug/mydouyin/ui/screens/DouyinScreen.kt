@@ -1,0 +1,774 @@
+package dev.margbug.mydouyin.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.VerticalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Comment
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.media3.common.Player
+import androidx.media3.ui.AspectRatioFrameLayout
+import coil3.compose.AsyncImage
+import dev.margbug.mydouyin.core.CoreManager
+import dev.margbug.mydouyin.data.AppSettings
+import dev.margbug.mydouyin.data.CoreRepository
+import dev.margbug.mydouyin.data.model.DanmakuItem
+import dev.margbug.mydouyin.data.model.DyTab
+import dev.margbug.mydouyin.data.model.DyUser
+import dev.margbug.mydouyin.data.model.DyVideo
+import dev.margbug.mydouyin.data.model.HubHistoryItem
+import dev.margbug.mydouyin.ui.components.*
+import kotlinx.coroutines.launch
+
+private enum class DouyinSubTab(val label: String) {
+    RECOMMEND("推荐"),
+    PICKS("精选"),
+    LIVE("直播"),
+    MINE("我的")
+}
+
+@Composable
+fun DouyinScreen(
+    repo: CoreRepository,
+    settings: AppSettings,
+    initialVideo: DyVideo? = null,
+    onOpenLogin: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var activeTab by remember { mutableStateOf(DouyinSubTab.RECOMMEND) }
+    var feedVideos by remember(initialVideo) {
+        mutableStateOf(if (initialVideo != null) listOf(initialVideo) else emptyList())
+    }
+    var feedLoading by remember { mutableStateOf(false) }
+    var feedError by remember { mutableStateOf<String?>(null) }
+
+    var picksTabs by remember { mutableStateOf<List<DyTab>>(emptyList()) }
+    var selectedPicksTab by remember { mutableIntStateOf(0) }
+    var picksVideos by remember { mutableStateOf<List<DyVideo>>(emptyList()) }
+    var picksLoading by remember { mutableStateOf(false) }
+
+    var liveRooms by remember { mutableStateOf<List<DyVideo>>(emptyList()) }
+    var liveLoading by remember { mutableStateOf(false) }
+    var activeLiveRoom by remember { mutableStateOf<DyVideo?>(null) }
+
+    var selectedGridVideo by remember { mutableStateOf<DyVideo?>(null) }
+
+    val scope = rememberCoroutineScope()
+
+    fun loadMoreFeed() {
+        if (feedLoading) return
+        scope.launch {
+            feedLoading = true
+            feedError = null
+            runCatching { repo.dyFeed() }
+                .onSuccess { items ->
+                    val existingIds = feedVideos.mapTo(HashSet()) { it.id }
+                    feedVideos = feedVideos + items.filter { it.id !in existingIds }
+                }
+                .onFailure { feedError = it.message }
+            feedLoading = false
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (feedVideos.isEmpty()) loadMoreFeed()
+    }
+
+    LaunchedEffect(activeTab, selectedPicksTab) {
+        if (activeTab == DouyinSubTab.PICKS && picksVideos.isEmpty()) {
+            picksLoading = true
+            runCatching { repo.dyPicks(selectedPicksTab, reset = true) }
+                .onSuccess { res ->
+                    if (res.tabs.isNotEmpty()) picksTabs = res.tabs
+                    picksVideos = res.items
+                }
+            picksLoading = false
+        } else if (activeTab == DouyinSubTab.LIVE && liveRooms.isEmpty()) {
+            liveLoading = true
+            runCatching { repo.dyLiveList(reset = true) }
+                .onSuccess { liveRooms = it }
+            liveLoading = false
+        }
+    }
+
+    selectedGridVideo?.let { video ->
+        DouyinFullScreenSinglePlayer(
+            repo = repo,
+            settings = settings,
+            video = video,
+            onClose = { selectedGridVideo = null }
+        )
+        return
+    }
+
+    activeLiveRoom?.let { room ->
+        DouyinLivePlayerOverlay(
+            repo = repo,
+            room = room,
+            onClose = { activeLiveRoom = null }
+        )
+        return
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        when (activeTab) {
+            DouyinSubTab.RECOMMEND -> {
+                DouyinFeedPager(
+                    repo = repo,
+                    settings = settings,
+                    videos = feedVideos,
+                    loading = feedLoading,
+                    error = feedError,
+                    onNeedMore = { loadMoreFeed() },
+                    onRefresh = {
+                        feedVideos = emptyList()
+                        loadMoreFeed()
+                    }
+                )
+            }
+            DouyinSubTab.PICKS -> {
+                Column(modifier = Modifier.fillMaxSize().padding(top = 48.dp)) {
+                    if (picksTabs.isNotEmpty()) {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            items(picksTabs, key = { it.id }) { tab ->
+                                FilterChip(
+                                    selected = selectedPicksTab == tab.id,
+                                    onClick = {
+                                        selectedPicksTab = tab.id
+                                        picksVideos = emptyList()
+                                    },
+                                    label = { Text(tab.name) }
+                                )
+                            }
+                        }
+                    }
+                    if (picksLoading && picksVideos.isEmpty()) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(2),
+                            contentPadding = PaddingValues(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(picksVideos, key = { it.id }) { item ->
+                                DouyinVideoCard(item = item, onClick = { selectedGridVideo = item })
+                            }
+                            if (picksVideos.isNotEmpty()) {
+                                item {
+                                    OutlinedButton(
+                                        onClick = {
+                                            scope.launch {
+                                                runCatching { repo.dyPicks(selectedPicksTab, reset = false) }
+                                                    .onSuccess { res ->
+                                                        val seen = picksVideos.mapTo(HashSet()) { it.id }
+                                                        picksVideos = picksVideos + res.items.filter { it.id !in seen }
+                                                    }
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { Text("加载更多") }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            DouyinSubTab.LIVE -> {
+                Column(modifier = Modifier.fillMaxSize().padding(top = 48.dp)) {
+                    if (liveLoading && liveRooms.isEmpty()) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(2),
+                            contentPadding = PaddingValues(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(liveRooms, key = { it.id }) { room ->
+                                DouyinVideoCard(
+                                    item = room,
+                                    badge = "LIVE ${room.live?.viewers.orEmpty()}".trim(),
+                                    onClick = { activeLiveRoom = room }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            DouyinSubTab.MINE -> {
+                DouyinMineTab(
+                    repo = repo,
+                    onOpenLogin = onOpenLogin,
+                    modifier = Modifier.padding(top = 48.dp)
+                )
+            }
+        }
+
+        // Floating sub-tab pill bar
+        Row(
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 6.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.78f))
+                .padding(horizontal = 8.dp, vertical = 4.dp)
+        ) {
+            DouyinSubTab.entries.forEach { tab ->
+                val selected = tab == activeTab
+                Text(
+                    text = tab.label,
+                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { activeTab = tab }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DouyinFeedPager(
+    repo: CoreRepository,
+    settings: AppSettings,
+    videos: List<DyVideo>,
+    loading: Boolean,
+    error: String?,
+    onNeedMore: () -> Unit,
+    onRefresh: () -> Unit
+) {
+    if (videos.isEmpty()) {
+        Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+            when {
+                loading -> CircularProgressIndicator(color = Color.White)
+                error != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(error, color = Color.White, modifier = Modifier.padding(16.dp))
+                    Button(onClick = onRefresh) { Text("重试") }
+                }
+                else -> Button(onClick = onRefresh) { Text("加载推荐视频") }
+            }
+        }
+        return
+    }
+
+    val pagerState = rememberPagerState(pageCount = { videos.size })
+    LaunchedEffect(pagerState.currentPage, videos.size) {
+        if (pagerState.currentPage >= videos.size - 2) {
+            onNeedMore()
+        }
+    }
+
+    VerticalPager(
+        state = pagerState,
+        beyondViewportPageCount = 1,
+        modifier = Modifier.fillMaxSize().background(Color.Black)
+    ) { page ->
+        val video = videos[page]
+        DouyinVideoPage(
+            repo = repo,
+            settings = settings,
+            video = video,
+            isActive = pagerState.currentPage == page
+        )
+    }
+}
+
+@Composable
+private fun DouyinVideoPage(
+    repo: CoreRepository,
+    settings: AppSettings,
+    video: DyVideo,
+    isActive: Boolean
+) {
+    var proxyUrl by remember(video.id) { mutableStateOf<String?>(null) }
+    var routeId by remember(video.id) { mutableStateOf("") }
+    var isPlaying by remember(video.id) { mutableStateOf(true) }
+    var speed by remember { mutableFloatStateOf(settings.defaultSpeed) }
+    var showDanmaku by remember { mutableStateOf(settings.danmakuEnabled) }
+    var danmakuList by remember(video.id) { mutableStateOf<List<DanmakuItem>>(emptyList()) }
+    var posMs by remember(video.id) { mutableLongStateOf(0L) }
+    var durMs by remember(video.id) { mutableLongStateOf(video.durationMs) }
+    var showComments by remember { mutableStateOf(false) }
+    var playError by remember(video.id) { mutableStateOf<String?>(null) }
+
+    DisposableEffect(video.id) {
+        onDispose {
+            val rid = routeId
+            if (rid.isNotBlank()) {
+                kotlinx.coroutines.MainScope().launch { repo.releaseStream(rid) }
+            }
+        }
+    }
+
+    LaunchedEffect(isActive, video.id) {
+        if (isActive && proxyUrl == null && !video.isAlbum && video.playUrl.isNotBlank()) {
+            playError = null
+            runCatching { repo.dyPlay(video.playUrl, vod = true) }
+                .onSuccess { res ->
+                    routeId = res.routeId
+                    proxyUrl = res.proxyUrl
+                    repo.saveHistory(
+                        HubHistoryItem(
+                            src = "douyin",
+                            id = video.id,
+                            title = video.desc.ifBlank { video.author },
+                            author = video.author,
+                            cover = video.cover.ifBlank { video.poster },
+                            durMs = video.durationMs
+                        )
+                    )
+                }
+                .onFailure { playError = it.message }
+        }
+        if (isActive && danmakuList.isEmpty() && !video.isAlbum) {
+            runCatching { repo.dyDanmaku(video.id, video.durationMs.coerceAtLeast(30_000L)) }
+                .onSuccess { danmakuList = it }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .clickable { isPlaying = !isPlaying }
+    ) {
+        if (video.isAlbum && video.album != null) {
+            val photos = video.album.photos
+            val hState = rememberPagerState(pageCount = { photos.size.coerceAtLeast(1) })
+            androidx.compose.foundation.pager.HorizontalPager(
+                state = hState,
+                modifier = Modifier.fillMaxSize()
+            ) { idx ->
+                val p = photos[idx]
+                AsyncImage(
+                    model = CoreManager.imageUrl("dy", p.url.ifBlank { p.fallbackUrl }),
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            if (isActive && video.album.musicUrl.isNotBlank()) {
+                LaunchedEffect(video.album.musicUrl) {
+                    if (proxyUrl == null) {
+                        runCatching { repo.dyPlay(video.album.musicUrl, vod = true) }
+                            .onSuccess {
+                                routeId = it.routeId
+                                proxyUrl = it.proxyUrl
+                            }
+                    }
+                }
+                if (proxyUrl != null) {
+                    ExoVideoPlayer(
+                        url = proxyUrl,
+                        isActive = isActive,
+                        isPlayingRequested = isPlaying,
+                        speed = speed,
+                        modifier = Modifier.size(1.dp)
+                    )
+                }
+            }
+        } else {
+            if (proxyUrl != null) {
+                ExoVideoPlayer(
+                    url = proxyUrl,
+                    isActive = isActive,
+                    isPlayingRequested = isPlaying,
+                    speed = speed,
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT,
+                    onPositionUpdate = { p, d ->
+                        posMs = p
+                        if (d > 0) durMs = d
+                    },
+                    onError = { playError = it },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                AsyncImage(
+                    model = CoreManager.imageUrl("dy", video.poster.ifBlank { video.cover }),
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            DanmakuOverlay(
+                items = danmakuList,
+                positionMs = posMs,
+                enabled = showDanmaku && isActive,
+                opacity = settings.danmakuOpacity,
+                modifier = Modifier.padding(top = 60.dp, bottom = 140.dp)
+            )
+        }
+
+        if (!isPlaying) {
+            Icon(
+                imageVector = Icons.Default.PlayArrow,
+                contentDescription = "播放",
+                tint = Color.White.copy(alpha = 0.85f),
+                modifier = Modifier.size(64.dp).align(Alignment.Center)
+            )
+        }
+
+        if (playError != null) {
+            Text(
+                text = playError ?: "",
+                color = Color(0xFFFF8A80),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 24.dp)
+                    .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                    .padding(10.dp)
+            )
+        }
+
+        // Bottom gradient & metadata
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
+                    )
+                )
+                .padding(start = 16.dp, end = 76.dp, bottom = 24.dp, top = 48.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "@${video.author}",
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium
+                )
+                if (video.desc.isNotBlank()) {
+                    Text(
+                        text = video.desc,
+                        color = Color.White.copy(alpha = 0.92f),
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+                if (durMs > 0 && !video.isAlbum) {
+                    LinearProgressIndicator(
+                        progress = { (posMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f) },
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = Color.White.copy(alpha = 0.25f),
+                        modifier = Modifier.fillMaxWidth().height(2.dp)
+                    )
+                }
+            }
+        }
+
+        // Right-side action column
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 12.dp, bottom = 28.dp)
+        ) {
+            AsyncImage(
+                model = CoreManager.imageUrl("dy", video.avatar),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(46.dp).clip(CircleShape)
+            )
+            ActionIconCount(
+                icon = Icons.Default.Favorite,
+                label = formatCount(video.likes.toLong()),
+                onClick = {}
+            )
+            ActionIconCount(
+                icon = Icons.AutoMirrored.Filled.Comment,
+                label = formatCount(video.comments.toLong()),
+                onClick = { showComments = true }
+            )
+            ActionIconCount(
+                icon = Icons.Default.Subtitles,
+                label = if (showDanmaku) "弹幕开" else "弹幕关",
+                onClick = { showDanmaku = !showDanmaku }
+            )
+            ActionIconCount(
+                icon = Icons.Default.Speed,
+                label = "${speed}x",
+                onClick = {
+                    speed = when (speed) {
+                        1.0f -> 1.5f
+                        1.5f -> 2.0f
+                        2.0f -> 0.75f
+                        else -> 1.0f
+                    }
+                }
+            )
+        }
+    }
+
+    if (showComments) {
+        CommentsSheet(
+            title = "评论 (${formatCount(video.comments.toLong())})",
+            imageSrc = "dy",
+            loadInitial = { repo.dyComments(video.id, reset = true) },
+            loadMore = { repo.dyComments(video.id, reset = false) },
+            loadReplies = { c -> repo.dyReplies(video.id, c.id, reset = true) },
+            onDismiss = { showComments = false }
+        )
+    }
+}
+
+@Composable
+private fun ActionIconCount(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.clickable(onClick = onClick)
+    ) {
+        Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(30.dp))
+        Spacer(Modifier.height(2.dp))
+        Text(label, color = Color.White, style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+@Composable
+private fun DouyinVideoCard(
+    item: DyVideo,
+    badge: String? = null,
+    onClick: () -> Unit
+) {
+    Card(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Column {
+            Box(modifier = Modifier.fillMaxWidth().aspectRatio(0.75f)) {
+                AsyncImage(
+                    model = CoreManager.imageUrl("dy", item.cover.ifBlank { item.poster }),
+                    contentDescription = item.desc,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                if (!badge.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primary,
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
+                    ) {
+                        Text(
+                            badge,
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+            Column(modifier = Modifier.padding(10.dp)) {
+                Text(
+                    text = item.desc.ifBlank { item.author },
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "@${item.author}",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DouyinFullScreenSinglePlayer(
+    repo: CoreRepository,
+    settings: AppSettings,
+    video: DyVideo,
+    onClose: () -> Unit
+) {
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        DouyinVideoPage(repo = repo, settings = settings, video = video, isActive = true)
+        IconButton(
+            onClick = onClose,
+            modifier = Modifier.align(Alignment.TopStart).padding(12.dp)
+        ) {
+            Icon(Icons.Default.ArrowBackIosNew, contentDescription = "返回", tint = Color.White)
+        }
+    }
+}
+
+@Composable
+private fun DouyinLivePlayerOverlay(
+    repo: CoreRepository,
+    room: DyVideo,
+    onClose: () -> Unit
+) {
+    var proxyUrl by remember(room.id) { mutableStateOf<String?>(null) }
+    var routeId by remember(room.id) { mutableStateOf("") }
+    var err by remember(room.id) { mutableStateOf<String?>(null) }
+
+    DisposableEffect(room.id) {
+        onDispose {
+            val rid = routeId
+            if (rid.isNotBlank()) {
+                kotlinx.coroutines.MainScope().launch { repo.releaseStream(rid) }
+            }
+        }
+    }
+
+    LaunchedEffect(room.id) {
+        val webRid = room.live?.webRid.orEmpty()
+        if (webRid.isBlank()) {
+            err = "缺少直播间 WebRID"
+            return@LaunchedEffect
+        }
+        runCatching { repo.dyLivePlay(webRid) }
+            .onSuccess { res ->
+                routeId = res.routeId
+                proxyUrl = res.proxyUrl
+            }
+            .onFailure { err = it.message }
+    }
+
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        if (proxyUrl != null) {
+            ExoVideoPlayer(
+                url = proxyUrl,
+                isActive = true,
+                repeatMode = Player.REPEAT_MODE_OFF,
+                onError = { err = it },
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            CircularProgressIndicator(color = Color.White, modifier = Modifier.align(Alignment.Center))
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .fillMaxWidth()
+                .background(Color.Black.copy(alpha = 0.45f))
+                .padding(8.dp)
+        ) {
+            IconButton(onClick = onClose) {
+                Icon(Icons.Default.ArrowBackIosNew, contentDescription = "返回", tint = Color.White)
+            }
+            Column {
+                Text(room.author, color = Color.White, fontWeight = FontWeight.Bold)
+                Text(room.desc, color = Color.White.copy(alpha = 0.8f), maxLines = 1, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        if (err != null) {
+            Text(
+                err ?: "",
+                color = Color(0xFFFF8A80),
+                modifier = Modifier.align(Alignment.Center).padding(24.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun DouyinMineTab(
+    repo: CoreRepository,
+    onOpenLogin: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var loading by remember { mutableStateOf(true) }
+    var loggedIn by remember { mutableStateOf(false) }
+    var user by remember { mutableStateOf<DyUser?>(null) }
+    var message by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+
+    fun refresh() {
+        scope.launch {
+            loading = true
+            runCatching { repo.dySelf() }
+                .onSuccess {
+                    loggedIn = it.loggedIn
+                    user = it.user
+                    message = it.error
+                }
+                .onFailure { message = it.message ?: "" }
+            loading = false
+        }
+    }
+
+    LaunchedEffect(Unit) { refresh() }
+
+    Column(
+        modifier = modifier.fillMaxSize().padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        if (loading) {
+            CircularProgressIndicator()
+        } else if (loggedIn && user != null) {
+            val u = user!!
+            AsyncImage(
+                model = CoreManager.imageUrl("dy", u.avatar),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(84.dp).clip(CircleShape)
+            )
+            Text(u.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            if (u.signature.isNotBlank()) {
+                Text(u.signature, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                Text("关注 ${u.following}")
+                Text("粉丝 ${formatCount(u.followers.toLong())}")
+                Text("获赞 ${formatCount(u.liked.toLong())}")
+            }
+            OutlinedButton(onClick = { refresh() }) { Text("刷新账号状态") }
+            Button(onClick = onOpenLogin) { Text("切换 / 重新登录抖音") }
+        } else {
+            Icon(Icons.Default.AccountCircle, contentDescription = null, modifier = Modifier.size(72.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("当前处于免登录浏览模式", style = MaterialTheme.typography.titleMedium)
+            if (message.isNotBlank()) {
+                Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Button(onClick = onOpenLogin) { Text("网页登录抖音账号") }
+        }
+    }
+}
