@@ -3,7 +3,6 @@ package dev.margbug.mydouyin.ui.screens
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -286,7 +285,7 @@ fun BiliPlayerScreen(
                     )
                 }
 
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = longPressBoosting,
                     enter = fadeIn(),
                     exit = fadeOut(),

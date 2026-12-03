@@ -63,6 +63,7 @@ import dev.margbug.mydouyin.player.MediaTrackMeta
 import dev.margbug.mydouyin.ui.components.*
 import dev.margbug.mydouyin.ui.cupertino.CupertinoGlassSurface
 import dev.margbug.mydouyin.ui.cupertino.LiquidGlassSegmentedControl
+import dev.margbug.mydouyin.ui.cupertino.SoftLightOptionOverlay
 import dev.margbug.mydouyin.ui.cupertino.SoftLightSurface
 import dev.margbug.mydouyin.ui.cupertino.cupertinoPressScale
 import dev.margbug.mydouyin.ui.state.DouyinSessionState
