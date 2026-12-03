@@ -16,10 +16,11 @@ import (
 //export Java_dev_margbug_mydouyin_core_CoreBridge_nativeStart
 func Java_dev_margbug_mydouyin_core_CoreBridge_nativeStart(
 	env *C.JNIEnv,
-	_ C.jobject,
+	thiz C.jobject,
 	filesDir C.jstring,
 	cacheDir C.jstring,
 ) C.jstring {
+	_ = thiz
 	cFiles := C.jni_get_utf_chars(env, filesDir)
 	defer C.jni_release_utf_chars(env, filesDir, cFiles)
 	cCache := C.jni_get_utf_chars(env, cacheDir)
@@ -40,7 +41,9 @@ func Java_dev_margbug_mydouyin_core_CoreBridge_nativeStart(
 }
 
 //export Java_dev_margbug_mydouyin_core_CoreBridge_nativeStop
-func Java_dev_margbug_mydouyin_core_CoreBridge_nativeStop(_ *C.JNIEnv, _ C.jobject) {
+func Java_dev_margbug_mydouyin_core_CoreBridge_nativeStop(env *C.JNIEnv, thiz C.jobject) {
+	_ = env
+	_ = thiz
 	server.Stop()
 }
 
