@@ -37,6 +37,7 @@ fun SlimProgressBar(
     showTimeBubbleWhileDragging: Boolean = true,
     idleBarHeight: Dp = 3.dp,
     draggingBarHeight: Dp = 6.dp,
+    barTouchHeight: Dp = 26.dp,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
@@ -64,7 +65,7 @@ fun SlimProgressBar(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .fillMaxWidth()
-            .height(26.dp)
+            .height(barTouchHeight)
             .pointerInput(durMs) {
                 if (durMs <= 0L) return@pointerInput
                 awaitEachGesture {

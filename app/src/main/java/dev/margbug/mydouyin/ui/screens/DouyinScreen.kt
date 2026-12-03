@@ -54,6 +54,7 @@ import androidx.media3.common.Player
 import androidx.media3.ui.AspectRatioFrameLayout
 import coil3.compose.AsyncImage
 import dev.margbug.mydouyin.core.CoreManager
+import dev.margbug.mydouyin.core.DouyinWebBridge
 import dev.margbug.mydouyin.data.AppSettings
 import dev.margbug.mydouyin.data.CoreRepository
 import dev.margbug.mydouyin.data.model.DanmakuItem
@@ -451,11 +452,11 @@ private fun DouyinVideoPage(
     var videoWidth by remember(video.id) { mutableIntStateOf(video.width) }
     var videoHeight by remember(video.id) { mutableIntStateOf(video.height) }
     var widescreenMode by remember(video.id) { mutableStateOf(false) }
-    var showLandscapeHud by remember(video.id) { mutableStateOf(true) }
-    var showComments by remember { mutableStateOf(false) }
+    var showControls by remember(video.id) { mutableStateOf(true) }
+    var menuExpanded by remember(video.id) { mutableStateOf(false) }
+    var showComments by remember(video.id) { mutableStateOf(false) }
     var playError by remember(video.id) { mutableStateOf<String?>(null) }
     var localLiked by remember(video.id) { mutableStateOf(false) }
-    var showHeartBurst by remember { mutableStateOf(false) }
 
     val boostSpeed = if (speed >= 2.0f) 3.0f else 2.0f
     val effectiveSpeed = if (longPressBoosting) boostSpeed else speed
@@ -484,16 +485,9 @@ private fun DouyinVideoPage(
         setWidescreen(false)
     }
 
-    val heartScale by animateFloatAsState(
-        targetValue = if (showHeartBurst) 1.25f else 0.7f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
-        label = "heartBurst"
-    )
-
-    LaunchedEffect(showHeartBurst) {
-        if (showHeartBurst) {
-            delay(550L)
-            showHeartBurst = false
+    LaunchedEffect(showComments) {
+        if (showComments) {
+            DouyinWebBridge.warm(context)
         }
     }
 
@@ -554,20 +548,11 @@ private fun DouyinVideoPage(
                         }
                     },
                     onTap = {
-                        if (widescreenMode) {
-                            showLandscapeHud = !showLandscapeHud
-                        } else {
-                            isPlaying = !isPlaying
-                        }
+                        showControls = !showControls
+                        if (!showControls) menuExpanded = false
                     },
                     onDoubleTap = {
-                        if (widescreenMode) {
-                            isPlaying = !isPlaying
-                        } else {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            localLiked = true
-                            showHeartBurst = true
-                        }
+                        isPlaying = !isPlaying
                     },
                     onLongPress = {
                         if (!video.isAlbum) {
@@ -715,33 +700,21 @@ private fun DouyinVideoPage(
             }
         }
 
-        AnimatedVisibility(
-            visible = showHeartBurst,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.Center)
-        ) {
-            Icon(
-                imageVector = Icons.Default.Favorite,
-                contentDescription = null,
-                tint = Color(0xFFFF2D55),
-                modifier = Modifier
-                    .size(96.dp)
-                    .graphicsLayer { scaleX = heartScale; scaleY = heartScale }
-            )
-        }
-
-        if (!isPlaying && !showHeartBurst) {
-            CupertinoGlassSurface(
+        if (!isPlaying) {
+            SoftLightSurface(
                 shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.45f),
-                modifier = Modifier.align(Alignment.Center).size(66.dp)
+                onDarkMedia = true,
+                blurRadius = 22.dp,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(64.dp)
+                    .clickable { isPlaying = true }
             ) {
                 Icon(
                     imageVector = Icons.Default.PlayArrow,
                     contentDescription = "播放",
                     tint = Color.White,
-                    modifier = Modifier.size(38.dp).align(Alignment.Center)
+                    modifier = Modifier.size(36.dp).align(Alignment.Center)
                 )
             }
         }
@@ -761,14 +734,14 @@ private fun DouyinVideoPage(
             }
         }
 
-        if (widescreenMode) {
-            AnimatedVisibility(
-                visible = showLandscapeHud,
-                enter = fadeIn(),
-                exit = fadeOut(),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                Box(modifier = Modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            visible = showControls,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (widescreenMode) {
                     SoftLightSurface(
                         shape = RoundedCornerShape(22.dp),
                         onDarkMedia = true,
@@ -792,173 +765,174 @@ private fun DouyinVideoPage(
                                 style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.weight(1f)
                             )
-                            TextButton(onClick = { showDanmaku = !showDanmaku }) {
-                                Text(if (showDanmaku) "弹幕开" else "弹幕关", color = if (showDanmaku) c.accent else Color.White)
-                            }
-                            TextButton(onClick = { showSpeedPicker = true }) {
-                                Text("${speed}x", color = Color.White)
-                            }
-                        }
-                    }
-
-                    SoftLightSurface(
-                        shape = RoundedCornerShape(22.dp),
-                        onDarkMedia = true,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 14.dp)
-                    ) {
-                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
-                            if (durMs > 0) {
-                                SlimProgressBar(
-                                    posMs = posMs,
-                                    durMs = durMs,
-                                    accentColor = c.accent,
-                                    onSeek = { seekToMs = it }
-                                )
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    IconButton(onClick = { isPlaying = !isPlaying }, modifier = Modifier.size(34.dp)) {
-                                        Icon(
-                                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                            contentDescription = null,
-                                            tint = Color.White
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = { seekToMs = (posMs - 10_000L).coerceAtLeast(0L) },
-                                        modifier = Modifier.size(34.dp)
-                                    ) {
-                                        Icon(Icons.Default.Replay10, contentDescription = "快退10秒", tint = Color.White)
-                                    }
-                                    IconButton(
-                                        onClick = { seekToMs = (posMs + 10_000L).coerceAtMost(durMs.coerceAtLeast(0L)) },
-                                        modifier = Modifier.size(34.dp)
-                                    ) {
-                                        Icon(Icons.Default.Forward10, contentDescription = "快进10秒", tint = Color.White)
-                                    }
-                                    Text(
-                                        text = "${formatDuration(posMs)} / ${formatDuration(durMs)}",
-                                        color = Color.White.copy(alpha = 0.85f),
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                }
-                                TextButton(onClick = { setWidescreen(false) }) {
-                                    Icon(Icons.Default.FullscreenExit, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("退出横屏", color = Color.White)
-                                }
-                            }
                         }
                     }
                 }
-            }
-        } else {
-            val bottomDockClearance = if (hasFloatingBottomBar) 96.dp else 18.dp
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.80f))
-                        )
-                    )
-                    .navigationBarsPadding()
-                    .padding(start = 16.dp, end = 82.dp, bottom = bottomDockClearance, top = 46.dp)
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (isWidescreenVideo && !video.isAlbum) {
-                        SoftLightSurface(
-                            shape = CircleShape,
-                            onDarkMedia = true,
-                            blurRadius = 22.dp,
-                            modifier = Modifier.clickable { setWidescreen(true) }
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                            ) {
-                                Icon(Icons.Default.Fullscreen, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                                Text("全屏观看", color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
-                    Text(
-                        text = "@${video.author}",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    if (video.desc.isNotBlank()) {
-                        Text(
-                            text = video.desc,
-                            color = Color.White.copy(alpha = 0.92f),
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-                    if (durMs > 0 && !video.isAlbum) {
-                        SlimProgressBar(
-                            posMs = posMs,
-                            durMs = durMs,
-                            accentColor = c.accent,
-                            onSeek = { seekToMs = it }
-                        )
-                    }
-                }
-            }
 
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .navigationBarsPadding()
-                    .padding(end = 12.dp, bottom = bottomDockClearance + 2.dp)
-            ) {
-                AsyncImage(
-                    model = CoreManager.imageUrl("dy", video.avatar),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
+                val bottomDockClearance = when {
+                    widescreenMode -> 14.dp
+                    hasFloatingBottomBar -> 92.dp
+                    else -> 16.dp
+                }
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape)
-                )
-                CupertinoActionPill(
-                    icon = Icons.Default.Favorite,
-                    tint = if (localLiked) Color(0xFFFF2D55) else Color.White,
-                    label = formatCount((video.likes + if (localLiked) 1 else 0).toLong()),
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        localLiked = !localLiked
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
+                            )
+                        )
+                        .navigationBarsPadding()
+                        .padding(start = 14.dp, end = 14.dp, bottom = bottomDockClearance, top = 36.dp)
+                ) {
+                    if (!widescreenMode) {
+                        if (isWidescreenVideo && !video.isAlbum) {
+                            SoftLightSurface(
+                                shape = CircleShape,
+                                onDarkMedia = true,
+                                blurRadius = 22.dp,
+                                modifier = Modifier.clickable { setWidescreen(true) }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                ) {
+                                    Icon(Icons.Default.Fullscreen, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                    Text("全屏观看", color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            AsyncImage(
+                                model = CoreManager.imageUrl("dy", video.avatar),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .border(1.dp, Color.White.copy(alpha = 0.85f), CircleShape)
+                            )
+                            Text(
+                                text = "@${video.author}",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (video.desc.isNotBlank()) {
+                            Text(
+                                text = video.desc,
+                                color = Color.White.copy(alpha = 0.90f),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
                     }
-                )
-                CupertinoActionPill(
-                    icon = Icons.AutoMirrored.Filled.Comment,
-                    label = formatCount(video.comments.toLong()),
-                    onClick = { showComments = true }
-                )
-                CupertinoActionPill(
-                    icon = Icons.Default.Subtitles,
-                    tint = if (showDanmaku) c.accent else Color.White,
-                    label = if (showDanmaku) "弹幕开" else "弹幕关",
-                    onClick = { showDanmaku = !showDanmaku }
-                )
-                CupertinoActionPill(
-                    icon = Icons.Default.Speed,
-                    label = "${speed}x",
-                    onClick = { showSpeedPicker = true }
-                )
+
+                    val dockMenuActions = buildList {
+                        add(
+                            DockMenuAction(
+                                label = if (localLiked) "已赞" else formatCount((video.likes + if (localLiked) 1 else 0).toLong()),
+                                icon = Icons.Default.Favorite,
+                                active = localLiked,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    localLiked = !localLiked
+                                }
+                            )
+                        )
+                        add(
+                            DockMenuAction(
+                                label = if (showDanmaku) "弹幕开" else "弹幕关",
+                                icon = Icons.Default.Subtitles,
+                                active = showDanmaku,
+                                onClick = { showDanmaku = !showDanmaku }
+                            )
+                        )
+                        add(
+                            DockMenuAction(
+                                label = "${speed}x",
+                                icon = Icons.Default.Speed,
+                                active = speed != 1.0f,
+                                onClick = {
+                                    showSpeedPicker = true
+                                    menuExpanded = false
+                                }
+                            )
+                        )
+                        if (!video.isAlbum) {
+                            add(
+                                DockMenuAction(
+                                    label = "-10s",
+                                    icon = Icons.Default.Replay10,
+                                    onClick = { seekToMs = (posMs - 10_000L).coerceAtLeast(0L) }
+                                )
+                            )
+                            add(
+                                DockMenuAction(
+                                    label = "+10s",
+                                    icon = Icons.Default.Forward10,
+                                    onClick = { seekToMs = (posMs + 10_000L).coerceAtMost(durMs.coerceAtLeast(0L)) }
+                                )
+                            )
+                        }
+                        if (isWidescreenVideo && !video.isAlbum) {
+                            add(
+                                DockMenuAction(
+                                    label = if (widescreenMode) "竖屏" else "全屏",
+                                    icon = if (widescreenMode) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                                    active = widescreenMode,
+                                    onClick = {
+                                        setWidescreen(!widescreenMode)
+                                        menuExpanded = false
+                                    }
+                                )
+                            )
+                        }
+                        if (widescreenMode) {
+                            add(
+                                DockMenuAction(
+                                    label = "评论",
+                                    icon = Icons.AutoMirrored.Filled.Comment,
+                                    onClick = {
+                                        showComments = true
+                                        menuExpanded = false
+                                    }
+                                )
+                            )
+                        }
+                    }
+
+                    CompactPlayerDock(
+                        isPlaying = isPlaying,
+                        onTogglePlay = { isPlaying = !isPlaying },
+                        posMs = posMs,
+                        durMs = if (video.isAlbum) 0L else durMs,
+                        onSeek = { seekToMs = it },
+                        menuExpanded = menuExpanded,
+                        onToggleMenu = { menuExpanded = !menuExpanded },
+                        menuActions = dockMenuActions,
+                        rightIcon = if (widescreenMode) Icons.Default.FullscreenExit else Icons.AutoMirrored.Filled.Comment,
+                        rightContentDescription = if (widescreenMode) "退出全屏" else "评论",
+                        onRightClick = {
+                            if (widescreenMode) {
+                                setWidescreen(false)
+                            } else {
+                                showComments = true
+                            }
+                        },
+                        compact = widescreenMode
+                    )
+                }
             }
         }
 
@@ -981,34 +955,19 @@ private fun DouyinVideoPage(
             imageSrc = "dy",
             loadInitial = { repo.dyComments(video.id, reset = true) },
             loadMore = { repo.dyComments(video.id, reset = false) },
-            loadReplies = { cm, reset, _ -> repo.dyReplies(video.id, cm.id, reset = reset) },
+            loadReplies = { cm, reset, _, cursor ->
+                val cursorInt = if (reset) 0 else cursor.toIntOrNull() ?: 0
+                val webVal = runCatching {
+                    DouyinWebBridge.fetchReplies(context, video.id, cm.id, cursorInt)
+                }.getOrNull()
+                if (webVal != null && webVal.comments.isNotEmpty()) {
+                    webVal
+                } else {
+                    repo.dyReplies(video.id, cm.id, reset = reset)
+                }
+            },
             onDismiss = { showComments = false }
         )
-    }
-}
-
-@Composable
-private fun CupertinoActionPill(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    tint: Color = Color.White,
-    onClick: () -> Unit
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .cupertinoPressScale()
-            .clickable(onClick = onClick)
-    ) {
-        CupertinoGlassSurface(
-            shape = CircleShape,
-            color = Color.Black.copy(alpha = 0.35f),
-            modifier = Modifier.size(44.dp)
-        ) {
-            Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(23.dp).align(Alignment.Center))
-        }
-        Spacer(Modifier.height(3.dp))
-        Text(label, color = Color.White, style = MaterialTheme.typography.labelSmall)
     }
 }
 

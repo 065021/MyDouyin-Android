@@ -16,6 +16,7 @@ import dev.margbug.mydouyin.data.model.HgHotResponse
 import dev.margbug.mydouyin.data.model.HgRankContent
 import dev.margbug.mydouyin.data.model.HgRankItem
 import dev.margbug.mydouyin.data.model.HgSeries
+import dev.margbug.mydouyin.data.model.HgSeriesDetailResponse
 import dev.margbug.mydouyin.data.model.HubHistoryItem
 import dev.margbug.mydouyin.data.model.HubSearchResponse
 
@@ -70,12 +71,15 @@ class HongguoSessionState {
     var lastRefreshSignal by mutableIntStateOf(0)
     var activeTab by mutableStateOf(HgTab.DISCOVER)
     var items by mutableStateOf<List<HgSeries>>(emptyList())
+    var discoverPageIndex by mutableIntStateOf(0)
     var discoverLoaded by mutableStateOf(false)
     var cursor by mutableStateOf("")
     var hasMore by mutableStateOf(false)
     var loading by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
     val discoverGridState = LazyGridState()
+    val seriesDetailCache = mutableMapOf<String, HgSeriesDetailResponse>()
+    val savedPositions = mutableMapOf<String, Long>()
 
     var rankContents by mutableStateOf<List<HgRankContent>>(emptyList())
     var rankContentId by mutableStateOf("")

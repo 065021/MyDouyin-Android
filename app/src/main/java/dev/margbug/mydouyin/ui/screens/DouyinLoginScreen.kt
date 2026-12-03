@@ -46,6 +46,7 @@ fun DouyinLoginScreen(
     val dyInstalled = remember { AppLauncher.findInstalledDouyinPackage(context) != null }
 
     fun trySyncCookies(manual: Boolean) {
+        CookieManager.getInstance().flush()
         val raw = CookieManager.getInstance().getCookie("https://www.douyin.com").orEmpty()
         if (raw.contains("sessionid=") || manual) {
             if (raw.isBlank()) {

@@ -90,6 +90,7 @@ fun BiliPlayerScreen(
     var pendingResumeMs by remember { mutableLongStateOf(0L) }
     var fullscreen by remember { mutableStateOf(false) }
     var showControls by remember { mutableStateOf(true) }
+    var menuExpanded by remember { mutableStateOf(false) }
     var showComments by remember { mutableStateOf(false) }
     var showQualityPicker by remember { mutableStateOf(false) }
     var showSpeedPicker by remember { mutableStateOf(false) }
@@ -232,7 +233,10 @@ fun BiliPlayerScreen(
                                     longPressBoosting = false
                                 }
                             },
-                            onTap = { showControls = !showControls },
+                            onTap = {
+                                showControls = !showControls
+                                if (!showControls) menuExpanded = false
+                            },
                             onDoubleTap = { isPlaying = !isPlaying },
                             onLongPress = {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -367,79 +371,71 @@ fun BiliPlayerScreen(
                         }
                     }
 
-                    CupertinoGlassSurface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = Color.Black.copy(alpha = 0.56f),
+                    val dockMenuActions = buildList {
+                        add(
+                            DockMenuAction(
+                                label = "-10s",
+                                icon = Icons.Default.Replay10,
+                                onClick = { seekToMs = (posMs - 10_000L).coerceAtLeast(0L) }
+                            )
+                        )
+                        add(
+                            DockMenuAction(
+                                label = "+10s",
+                                icon = Icons.Default.Forward10,
+                                onClick = { seekToMs = (posMs + 10_000L).coerceAtMost(durMs.coerceAtLeast(0L)) }
+                            )
+                        )
+                        if (qualities.isNotEmpty()) {
+                            add(
+                                DockMenuAction(
+                                    label = qualityLabel.ifBlank { "清晰度" },
+                                    icon = Icons.Default.HighQuality,
+                                    onClick = {
+                                        showQualityPicker = true
+                                        menuExpanded = false
+                                    }
+                                )
+                            )
+                        }
+                        add(
+                            DockMenuAction(
+                                label = "${speed}x",
+                                icon = Icons.Default.Speed,
+                                active = speed != 1.0f,
+                                onClick = {
+                                    showSpeedPicker = true
+                                    menuExpanded = false
+                                }
+                            )
+                        )
+                        add(
+                            DockMenuAction(
+                                label = if (showDanmaku) "弹幕开" else "弹幕关",
+                                icon = Icons.Default.Subtitles,
+                                active = showDanmaku,
+                                onClick = { showDanmaku = !showDanmaku }
+                            )
+                        )
+                    }
+                    CompactPlayerDock(
+                        isPlaying = isPlaying,
+                        onTogglePlay = { isPlaying = !isPlaying },
+                        posMs = posMs,
+                        durMs = durMs,
+                        onSeek = { seekToMs = it },
+                        menuExpanded = menuExpanded,
+                        onToggleMenu = { menuExpanded = !menuExpanded },
+                        menuActions = dockMenuActions,
+                        rightIcon = if (fullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                        rightContentDescription = if (fullscreen) "退出全屏" else "全屏",
+                        onRightClick = { setFullscreenMode(!fullscreen) },
+                        compact = !fullscreen,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .padding(8.dp)
-                    ) {
-                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                            if (durMs > 0) {
-                                SlimProgressBar(
-                                    posMs = posMs,
-                                    durMs = durMs,
-                                    accentColor = c.accent,
-                                    onSeek = { seekToMs = it }
-                                )
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    IconButton(onClick = { isPlaying = !isPlaying }, modifier = Modifier.size(30.dp)) {
-                                        Icon(
-                                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                            contentDescription = null,
-                                            tint = Color.White
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = { seekToMs = (posMs - 10_000L).coerceAtLeast(0L) },
-                                        modifier = Modifier.size(30.dp)
-                                    ) {
-                                        Icon(Icons.Default.Replay10, contentDescription = "快退10秒", tint = Color.White, modifier = Modifier.size(20.dp))
-                                    }
-                                    IconButton(
-                                        onClick = { seekToMs = (posMs + 10_000L).coerceAtMost(durMs.coerceAtLeast(0L)) },
-                                        modifier = Modifier.size(30.dp)
-                                    ) {
-                                        Icon(Icons.Default.Forward10, contentDescription = "快进10秒", tint = Color.White, modifier = Modifier.size(20.dp))
-                                    }
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(
-                                        text = "${formatDuration(posMs)} / ${formatDuration(durMs)}",
-                                        color = Color.White,
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    TextButton(
-                                        onClick = { showDanmaku = !showDanmaku },
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                                    ) {
-                                        Text(if (showDanmaku) "弹幕" else "关弹幕", color = if (showDanmaku) c.accent else Color.White)
-                                    }
-                                    TextButton(
-                                        onClick = { showSpeedPicker = true },
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                                    ) {
-                                        Text("${speed}x", color = Color.White)
-                                    }
-                                    IconButton(onClick = { setFullscreenMode(!fullscreen) }, modifier = Modifier.size(30.dp)) {
-                                        Icon(
-                                            imageVector = if (fullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                                            contentDescription = "全屏",
-                                            tint = Color.White
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+                            .padding(horizontal = if (fullscreen) 18.dp else 10.dp, vertical = if (fullscreen) 14.dp else 8.dp)
+                    )
                 }
             }
         }
@@ -672,7 +668,7 @@ fun BiliPlayerScreen(
             imageSrc = "bili",
             loadInitial = { repo.biliComments(aid, "", 0) },
             loadMore = { prev -> repo.biliComments(aid, prev.nextOffset, 0) },
-            loadReplies = { cm, reset, page -> repo.biliReplies(aid, cm.rpid, if (reset) 1 else page) },
+            loadReplies = { cm, reset, page, _ -> repo.biliReplies(aid, cm.rpid, if (reset) 1 else page) },
             onDismiss = { showComments = false }
         )
     }

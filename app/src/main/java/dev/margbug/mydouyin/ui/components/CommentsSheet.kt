@@ -32,6 +32,7 @@ private data class ReplyState(
     val expanded: Boolean = false,
     val hasMore: Boolean = false,
     val page: Int = 1,
+    val cursor: String = "",
     val error: String? = null,
     val emptyHint: String? = null
 )
@@ -42,7 +43,7 @@ fun CommentsSheet(
     imageSrc: String,
     loadInitial: suspend () -> CommentsResponse,
     loadMore: (suspend (CommentsResponse) -> CommentsResponse)? = null,
-    loadReplies: (suspend (comment: UnifiedComment, reset: Boolean, page: Int) -> CommentsResponse)? = null,
+    loadReplies: (suspend (comment: UnifiedComment, reset: Boolean, page: Int, cursor: String) -> CommentsResponse)? = null,
     onDismiss: () -> Unit
 ) {
     val c = LocalCupertinoColors.current
@@ -73,10 +74,11 @@ fun CommentsSheet(
         val key = comment.id.ifBlank { "${comment.rpid}_${comment.createdAt}" }
         val prev = replyStates[key] ?: ReplyState()
         val targetPage = if (reset) 1 else prev.page + 1
+        val targetCursor = if (reset) "" else prev.cursor
         replyStates[key] = prev.copy(loading = true, expanded = true, error = null, emptyHint = null)
 
         scope.launch {
-            runCatching { loader(comment, reset, targetPage) }
+            runCatching { loader(comment, reset, targetPage, targetCursor) }
                 .onSuccess { res ->
                     val merged = if (reset) res.items else prev.items + res.items
                     val hint = when {
@@ -90,6 +92,7 @@ fun CommentsSheet(
                         expanded = true,
                         hasMore = res.hasMore && res.items.isNotEmpty(),
                         page = targetPage,
+                        cursor = res.cursor,
                         error = null,
                         emptyHint = hint
                     )

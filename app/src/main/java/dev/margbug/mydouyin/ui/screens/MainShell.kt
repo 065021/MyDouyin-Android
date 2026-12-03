@@ -51,6 +51,7 @@ import dev.margbug.mydouyin.ui.cupertino.SoftLightSurface
 import dev.margbug.mydouyin.ui.cupertino.cupertinoPressScale
 import dev.margbug.mydouyin.ui.state.AppSessionState
 import dev.margbug.mydouyin.ui.state.DouyinSubTab
+import dev.margbug.mydouyin.ui.state.HgTab
 import dev.margbug.mydouyin.ui.theme.AppMode
 import dev.margbug.mydouyin.ui.theme.LocalCupertinoColors
 import dev.margbug.mydouyin.ui.theme.MyDouyinTheme
@@ -114,15 +115,16 @@ fun MainShell(
     }
 
     LaunchedEffect(activeMode, rootTab) {
-        if (rootTab != RootTab.HOME || (activeMode != AppMode.DOUYIN && activeMode != AppMode.BILI)) {
+        if (rootTab != RootTab.HOME || (activeMode != AppMode.DOUYIN && activeMode != AppMode.HONGGUO && activeMode != AppMode.BILI)) {
             hasInnerFullScreenOverlay = false
         }
     }
 
     MyDouyinTheme(themeMode = settings.themeMode, appMode = activeMode) {
         val c = LocalCupertinoColors.current
-        val douyinOnFullBleedFeed = activeMode == AppMode.DOUYIN && sessionState.douyin.activeTab == DouyinSubTab.RECOMMEND
-        val isDarkMediaBackdrop = (rootTab == RootTab.HOME && douyinOnFullBleedFeed) ||
+        val fullBleedDarkFeed = (activeMode == AppMode.DOUYIN && sessionState.douyin.activeTab == DouyinSubTab.RECOMMEND) ||
+            (activeMode == AppMode.HONGGUO && sessionState.hongguo.activeTab == HgTab.DISCOVER)
+        val isDarkMediaBackdrop = (rootTab == RootTab.HOME && fullBleedDarkFeed) ||
             overlay != OverlayRoute.None ||
             hasInnerFullScreenOverlay
 
@@ -209,9 +211,14 @@ fun MainShell(
                                                     )
                                                     AppMode.HONGGUO -> HongguoScreen(
                                                         repo = repo,
+                                                        settings = settings,
                                                         state = sessionState.hongguo,
                                                         refreshSignal = hgRefreshSignal,
+                                                        isScreenActive = (rootTab == RootTab.HOME && activeMode == AppMode.HONGGUO && overlay == OverlayRoute.None),
                                                         showSubTabs = showSubTabBar,
+                                                        onFullScreenOverlayChange = { inner ->
+                                                            hasInnerFullScreenOverlay = inner
+                                                        },
                                                         onOpenSeries = { sid, ep ->
                                                             overlay = OverlayRoute.HongguoPlayer(sid, ep)
                                                         }
