@@ -352,7 +352,7 @@ fun HgSeriesCard(
                     fontWeight = FontWeight.SemiBold,
                     style = MaterialTheme.typography.bodyMedium
                 )
-                val sub = listOf(series.category, series.displayStatus()).filter { it.isNotBlank() }.joinToString(" · ")
+                val sub = listOf(series.category, series.displayStatus).filter { it.isNotBlank() }.joinToString(" · ")
                 if (sub.isNotBlank()) {
                     Text(
                         text = sub,

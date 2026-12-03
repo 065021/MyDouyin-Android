@@ -195,7 +195,7 @@ private fun SearchHgRow(series: HgSeries, onClick: () -> Unit) {
         )
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(series.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(series.displayStatus().ifBlank { series.category }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            Text(series.displayStatus.ifBlank { series.category }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
             Text(series.abstract, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
