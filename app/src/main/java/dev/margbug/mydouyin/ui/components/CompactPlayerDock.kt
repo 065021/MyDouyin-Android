@@ -93,6 +93,7 @@ fun CompactPlayerDock(
             SoftLightSurface(
                 shape = RoundedCornerShape(18.dp),
                 onDarkMedia = true,
+                tintOverride = Color(0xCC16181F),
                 blurRadius = 28.dp,
                 elevation = 10.dp,
                 modifier = Modifier.fillMaxWidth()

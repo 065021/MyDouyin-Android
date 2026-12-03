@@ -13,8 +13,8 @@ android {
         applicationId = "dev.margbug.mydouyin.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.2.75-polish"
+        versionCode = 8
+        versionName = "0.2.76-picker-readability"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

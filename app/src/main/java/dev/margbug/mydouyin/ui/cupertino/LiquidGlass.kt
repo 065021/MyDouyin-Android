@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -608,11 +609,11 @@ fun SoftLightOptionOverlay(
 ) {
     BackHandler(onBack = onDismiss)
     val c = LocalCupertinoColors.current
-    Box(
+    BoxWithConstraints(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.45f))
+            .background(Color.Black.copy(alpha = 0.64f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -620,60 +621,103 @@ fun SoftLightOptionOverlay(
             )
             .padding(24.dp)
     ) {
+        val maxPanelHeight = (maxHeight * 0.80f).coerceIn(200.dp, 420.dp)
         SoftLightSurface(
             shape = RoundedCornerShape(24.dp),
             onDarkMedia = true,
-            blurRadius = 32.dp,
+            tintOverride = Color(0xEC16181F),
+            blurRadius = 28.dp,
             elevation = 16.dp,
             modifier = Modifier
-                .widthIn(min = 240.dp, max = 340.dp)
-                .heightIn(max = 360.dp)
+                .widthIn(min = 250.dp, max = 340.dp)
+                .heightIn(max = maxPanelHeight)
+                .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(24.dp))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = {}
                 )
         ) {
-            Column(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
-                Text(
-                    text = title,
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)
-                )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 12.dp)
+                ) {
+                    Text(
+                        text = title,
+                        color = Color.White,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.12f))
+                            .clickable(onClick = onDismiss)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "关闭",
+                            tint = Color.White.copy(alpha = 0.88f),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
                 HorizontalDivider(thickness = 0.5.dp, color = Color.White.copy(alpha = 0.14f))
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Column(
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 8.dp)
+                ) {
                     options.forEachIndexed { idx, (label, selected) ->
+                        val rowShape = RoundedCornerShape(14.dp)
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                                .clip(rowShape)
+                                .background(
+                                    if (selected) c.accent.copy(alpha = 0.24f)
+                                    else Color.White.copy(alpha = 0.06f)
+                                )
+                                .then(
+                                    if (selected) Modifier.border(1.dp, c.accent.copy(alpha = 0.80f), rowShape)
+                                    else Modifier
+                                )
                                 .clickable { onSelect(idx) }
-                                .padding(horizontal = 18.dp, vertical = 12.dp)
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
                         ) {
                             Text(
                                 text = label,
-                                color = if (selected) c.accent else Color.White,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                style = MaterialTheme.typography.bodyMedium
+                                color = if (selected) Color.White else Color(0xFFF2F3F7),
+                                fontSize = 15.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                modifier = Modifier.weight(1f)
                             )
                             if (selected) {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = null,
-                                    tint = c.accent,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Spacer(Modifier.width(10.dp))
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(c.accent)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = "已选中",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
                             }
-                        }
-                        if (idx < options.lastIndex) {
-                            HorizontalDivider(
-                                thickness = 0.5.dp,
-                                color = Color.White.copy(alpha = 0.08f),
-                                modifier = Modifier.padding(horizontal = 16.dp)
-                            )
                         }
                     }
                 }
