@@ -960,7 +960,7 @@ private fun DouyinVideoPage(
                 val webVal = runCatching {
                     DouyinWebBridge.fetchReplies(context, video.id, cm.id, cursorInt)
                 }.getOrNull()
-                if (webVal != null && webVal.comments.isNotEmpty()) {
+                if (webVal != null && webVal.items.isNotEmpty()) {
                     webVal
                 } else {
                     repo.dyReplies(video.id, cm.id, reset = reset)
