@@ -1,5 +1,7 @@
 package dev.margbug.mydouyin.ui.components
 
+import android.annotation.SuppressLint
+import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
@@ -12,15 +14,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaController
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import dev.margbug.mydouyin.R
+import dev.margbug.mydouyin.player.MediaTrackMeta
+import dev.margbug.mydouyin.player.PlaybackManager
 import kotlinx.coroutines.delay
+import java.util.UUID
 
+@SuppressLint("InflateParams")
 @OptIn(UnstableApi::class)
 @Composable
 fun ExoVideoPlayer(
@@ -32,96 +42,176 @@ fun ExoVideoPlayer(
     resizeMode: Int = AspectRatioFrameLayout.RESIZE_MODE_FIT,
     seekToMs: Long? = null,
     playbackClock: PlaybackClock? = null,
+    mediaMeta: MediaTrackMeta? = null,
+    useBackgroundService: Boolean = true,
     onPositionUpdate: (posMs: Long, durMs: Long) -> Unit = { _, _ -> },
+    onIsPlayingChanged: ((Boolean) -> Unit)? = null,
+    onSkipNext: (() -> Unit)? = null,
+    onSkipPrevious: (() -> Unit)? = null,
     onEnded: () -> Unit = {},
     onError: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var isBuffering by remember { mutableStateOf(false) }
 
-    val player = remember(context) {
-        ExoPlayer.Builder(context).build().apply {
-            this.repeatMode = repeatMode
-            playWhenReady = true
+    val ownerId = remember(url) { UUID.randomUUID().toString() }
+
+    val localPlayer = remember(context, useBackgroundService) {
+        if (useBackgroundService) null else ExoPlayer.Builder(context).build()
+    }
+    var serviceController by remember(useBackgroundService) {
+        mutableStateOf(if (useBackgroundService) PlaybackManager.controllerFlow.value else null)
+    }
+
+    LaunchedEffect(useBackgroundService, isActive) {
+        if (useBackgroundService && isActive && serviceController == null) {
+            serviceController = PlaybackManager.getController(context)
         }
     }
 
-    DisposableEffect(player) {
-        val listener = object : Player.Listener {
-            override fun onPlaybackStateChanged(state: Int) {
-                isBuffering = state == Player.STATE_BUFFERING
-                playbackClock?.sync(player.currentPosition, player.isPlaying, speed)
-                if (state == Player.STATE_ENDED) {
-                    onEnded()
+    val activePlayer: Player? = if (useBackgroundService) serviceController else localPlayer
+
+    DisposableEffect(localPlayer) {
+        onDispose {
+            localPlayer?.release()
+        }
+    }
+
+    DisposableEffect(ownerId, useBackgroundService) {
+        onDispose {
+            if (useBackgroundService) {
+                val isForeground = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+                PlaybackManager.onOwnerDisposed(ownerId, isForeground)
+            }
+        }
+    }
+
+    DisposableEffect(activePlayer, isActive, ownerId) {
+        val player = activePlayer
+        if (player == null || !isActive) {
+            onDispose { }
+        } else {
+            val listener = object : Player.Listener {
+                override fun onPlaybackStateChanged(state: Int) {
+                    isBuffering = state == Player.STATE_BUFFERING
+                    playbackClock?.sync(player.currentPosition.coerceAtLeast(0L), player.isPlaying, speed)
+                    if (state == Player.STATE_ENDED) {
+                        onEnded()
+                    }
+                }
+
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    playbackClock?.sync(player.currentPosition.coerceAtLeast(0L), isPlaying, speed)
+                    if (!useBackgroundService || PlaybackManager.activeOwnerId == ownerId) {
+                        onIsPlayingChanged?.invoke(isPlaying)
+                    }
+                }
+
+                override fun onPositionDiscontinuity(
+                    oldPosition: Player.PositionInfo,
+                    newPosition: Player.PositionInfo,
+                    reason: Int
+                ) {
+                    playbackClock?.sync(newPosition.positionMs.coerceAtLeast(0L), player.isPlaying, speed)
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    isBuffering = false
+                    playbackClock?.sync(player.currentPosition.coerceAtLeast(0L), false, speed)
+                    onError(error.localizedMessage ?: "Playback error (${error.errorCodeName})")
                 }
             }
-
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                playbackClock?.sync(player.currentPosition, isPlaying, speed)
-            }
-
-            override fun onPositionDiscontinuity(
-                oldPosition: Player.PositionInfo,
-                newPosition: Player.PositionInfo,
-                reason: Int
-            ) {
-                playbackClock?.sync(newPosition.positionMs, player.isPlaying, speed)
-            }
-
-            override fun onPlayerError(error: PlaybackException) {
-                isBuffering = false
-                playbackClock?.sync(player.currentPosition, false, speed)
-                onError(error.localizedMessage ?: "Playback error (${error.errorCodeName})")
+            player.addListener(listener)
+            onDispose {
+                player.removeListener(listener)
             }
         }
-        player.addListener(listener)
-        onDispose {
-            player.removeListener(listener)
-            player.release()
+    }
+
+    LaunchedEffect(activePlayer, isActive, repeatMode) {
+        if (isActive && activePlayer != null) {
+            activePlayer.repeatMode = repeatMode
         }
     }
 
-    LaunchedEffect(repeatMode) {
-        player.repeatMode = repeatMode
+    LaunchedEffect(activePlayer, isActive, speed) {
+        if (isActive && activePlayer != null) {
+            activePlayer.setPlaybackSpeed(speed)
+            playbackClock?.sync(activePlayer.currentPosition.coerceAtLeast(0L), activePlayer.isPlaying, speed)
+        }
     }
 
-    LaunchedEffect(speed) {
-        player.setPlaybackSpeed(speed)
-        playbackClock?.sync(player.currentPosition, player.isPlaying, speed)
-    }
+    LaunchedEffect(activePlayer, isActive, url, mediaMeta) {
+        val player = activePlayer ?: return@LaunchedEffect
+        if (!isActive) return@LaunchedEffect
 
-    LaunchedEffect(url) {
         if (url.isNullOrBlank()) {
-            player.stop()
-            player.clearMediaItems()
+            if (!useBackgroundService || PlaybackManager.activeOwnerId == ownerId) {
+                player.stop()
+                player.clearMediaItems()
+            }
             playbackClock?.sync(0L, false, speed)
         } else {
             isBuffering = true
-            player.setMediaItem(MediaItem.fromUri(url))
-            player.prepare()
-            player.playWhenReady = isActive && isPlayingRequested
+            if (useBackgroundService && player is MediaController) {
+                val meta = mediaMeta ?: MediaTrackMeta(
+                    id = url,
+                    title = "MyDouyin",
+                    artist = "媒体播放",
+                    sourceLabel = "MyDouyin"
+                )
+                PlaybackManager.playTrack(
+                    controller = player,
+                    ownerId = ownerId,
+                    url = url,
+                    meta = meta,
+                    repeatMode = repeatMode,
+                    speed = speed,
+                    playWhenReady = isPlayingRequested
+                )
+                PlaybackManager.setSkipHandlers(ownerId, onSkipNext, onSkipPrevious)
+            } else {
+                player.repeatMode = repeatMode
+                player.setPlaybackSpeed(speed)
+                player.setMediaItem(MediaItem.fromUri(url))
+                player.prepare()
+                player.playWhenReady = isPlayingRequested
+            }
         }
     }
 
-    LaunchedEffect(isActive, isPlayingRequested) {
-        if (isActive && isPlayingRequested) {
+    LaunchedEffect(activePlayer, isActive, onSkipNext, onSkipPrevious) {
+        if (useBackgroundService && isActive) {
+            PlaybackManager.setSkipHandlers(ownerId, onSkipNext, onSkipPrevious)
+        }
+    }
+
+    LaunchedEffect(activePlayer, isActive, isPlayingRequested) {
+        val player = activePlayer ?: return@LaunchedEffect
+        if (!isActive) return@LaunchedEffect
+        if (useBackgroundService && PlaybackManager.activeOwnerId != ownerId) return@LaunchedEffect
+
+        if (isPlayingRequested) {
             player.playWhenReady = true
             player.play()
         } else {
             player.pause()
         }
-        playbackClock?.sync(player.currentPosition, isActive && isPlayingRequested && player.isPlaying, speed)
+        playbackClock?.sync(player.currentPosition.coerceAtLeast(0L), isPlayingRequested && player.isPlaying, speed)
     }
 
-    LaunchedEffect(seekToMs) {
-        if (seekToMs != null && seekToMs >= 0L) {
+    LaunchedEffect(activePlayer, isActive, seekToMs) {
+        val player = activePlayer ?: return@LaunchedEffect
+        if (isActive && seekToMs != null && seekToMs >= 0L) {
             player.seekTo(seekToMs)
             playbackClock?.sync(seekToMs, player.isPlaying, speed)
         }
     }
 
-    LaunchedEffect(player, isActive, url) {
+    LaunchedEffect(activePlayer, isActive, url) {
+        val player = activePlayer ?: return@LaunchedEffect
         while (isActive && !url.isNullOrBlank()) {
             val pos = player.currentPosition.coerceAtLeast(0L)
             val dur = player.duration.coerceAtLeast(0L)
@@ -134,22 +224,30 @@ fun ExoVideoPlayer(
     Box(modifier = modifier.background(Color.Black)) {
         AndroidView(
             factory = { ctx ->
-                PlayerView(ctx).apply {
-                    useController = false
-                    this.player = player
-                    this.resizeMode = resizeMode
-                    layoutParams = ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    )
-                }
+                val view = LayoutInflater.from(ctx).inflate(R.layout.view_texture_player, null) as PlayerView
+                view.useController = false
+                view.resizeMode = resizeMode
+                view.keepScreenOn = true
+                view.layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                view.player = if (isActive) activePlayer else null
+                view
             },
             update = { view ->
                 view.resizeMode = resizeMode
+                val desired = if (isActive) activePlayer else null
+                if (view.player !== desired) {
+                    view.player = desired
+                }
+            },
+            onRelease = { view ->
+                view.player = null
             },
             modifier = Modifier.fillMaxSize()
         )
-        if (isBuffering && !url.isNullOrBlank()) {
+        if (isBuffering && isActive && !url.isNullOrBlank()) {
             CircularProgressIndicator(
                 color = Color.White.copy(alpha = 0.85f),
                 modifier = Modifier.align(Alignment.Center)

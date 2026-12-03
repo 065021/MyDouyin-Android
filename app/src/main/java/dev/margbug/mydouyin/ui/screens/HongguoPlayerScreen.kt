@@ -23,12 +23,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import androidx.media3.ui.AspectRatioFrameLayout
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
+import dev.margbug.mydouyin.core.CoreManager
 import dev.margbug.mydouyin.data.AppSettings
 import dev.margbug.mydouyin.data.CoreRepository
 import dev.margbug.mydouyin.data.model.*
+import dev.margbug.mydouyin.player.MediaTrackMeta
 import dev.margbug.mydouyin.ui.components.*
 import dev.margbug.mydouyin.ui.cupertino.CupertinoGlassSurface
 import dev.margbug.mydouyin.ui.cupertino.CupertinoSheet
+import dev.margbug.mydouyin.ui.cupertino.LocalHazeState
+import dev.margbug.mydouyin.ui.cupertino.LocalOnDarkMedia
 import dev.margbug.mydouyin.ui.theme.LocalCupertinoColors
 import kotlinx.coroutines.launch
 
@@ -132,49 +138,76 @@ fun HongguoPlayerScreen(
             }
     }
 
+    val playerHaze = remember { HazeState() }
+    val eps = detail?.episodes.orEmpty()
+    val currentEpIdx = eps.indexOfFirst { it.id == currentEp?.id }
+
+    CompositionLocalProvider(
+        LocalHazeState provides playerHaze,
+        LocalOnDarkMedia provides true
+    ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
             .clickable { isPlaying = !isPlaying }
     ) {
-        if (proxyUrl != null) {
-            ExoVideoPlayer(
-                url = proxyUrl,
-                isActive = true,
-                isPlayingRequested = isPlaying,
-                speed = speed,
-                repeatMode = Player.REPEAT_MODE_OFF,
-                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT,
-                seekToMs = seekToMs,
-                playbackClock = clock,
-                onPositionUpdate = { p, d ->
-                    posMs = p
-                    if (d > 0) durMs = d
-                    seekToMs = null
-                },
-                onEnded = {
-                    val eps = detail?.episodes.orEmpty()
-                    val curIdx = eps.indexOfFirst { it.id == currentEp?.id }
-                    if (curIdx in 0 until eps.lastIndex) {
-                        playEpisode(eps[curIdx + 1])
-                    }
-                },
-                onError = { error = it },
-                modifier = Modifier.fillMaxSize()
+        Box(modifier = Modifier.fillMaxSize().hazeSource(playerHaze)) {
+            if (proxyUrl != null) {
+                val trackMeta = remember(seriesId, currentEp?.id, detail?.series?.title) {
+                    val s = detail?.series
+                    val ep = currentEp
+                    MediaTrackMeta(
+                        id = ep?.id ?: seriesId,
+                        title = "${s?.title ?: "红果短剧"}${if (ep != null) " · 第${ep.index}集" else ""}",
+                        artist = s?.actors?.firstOrNull().orEmpty().ifBlank { "红果短剧" },
+                        sourceLabel = "红果短剧",
+                        artworkUrl = if (!s?.coverUrl.isNullOrBlank()) CoreManager.imageUrl("hg", s!!.coverUrl) else ""
+                    )
+                }
+                ExoVideoPlayer(
+                    url = proxyUrl,
+                    isActive = true,
+                    isPlayingRequested = isPlaying,
+                    speed = speed,
+                    repeatMode = Player.REPEAT_MODE_OFF,
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT,
+                    seekToMs = seekToMs,
+                    playbackClock = clock,
+                    mediaMeta = trackMeta,
+                    onPositionUpdate = { p, d ->
+                        posMs = p
+                        if (d > 0) durMs = d
+                        seekToMs = null
+                    },
+                    onIsPlayingChanged = { playing -> isPlaying = playing },
+                    onSkipNext = if (currentEpIdx in 0 until eps.lastIndex) {
+                        { playEpisode(eps[currentEpIdx + 1]) }
+                    } else null,
+                    onSkipPrevious = if (currentEpIdx > 0) {
+                        { playEpisode(eps[currentEpIdx - 1]) }
+                    } else null,
+                    onEnded = {
+                        if (currentEpIdx in 0 until eps.lastIndex) {
+                            playEpisode(eps[currentEpIdx + 1])
+                        }
+                    },
+                    onError = { error = it },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            DanmakuOverlay(
+                items = danmakuList,
+                clock = clock,
+                enabled = showDanmaku,
+                opacity = settings.danmakuOpacity,
+                speedFactor = settings.danmakuSpeed,
+                fontScale = settings.danmakuFontScale,
+                areaRatio = settings.danmakuAreaRatio,
+                modifier = Modifier.padding(top = 74.dp, bottom = 148.dp)
             )
         }
-
-        DanmakuOverlay(
-            items = danmakuList,
-            clock = clock,
-            enabled = showDanmaku,
-            opacity = settings.danmakuOpacity,
-            speedFactor = settings.danmakuSpeed,
-            fontScale = settings.danmakuFontScale,
-            areaRatio = settings.danmakuAreaRatio,
-            modifier = Modifier.padding(top = 74.dp, bottom = 148.dp)
-        )
 
         if (loading) {
             CircularProgressIndicator(color = c.accent, modifier = Modifier.align(Alignment.Center))
@@ -338,6 +371,7 @@ fun HongguoPlayerScreen(
                 }
             }
         }
+    }
     }
 
     if (showEpisodesSheet) {

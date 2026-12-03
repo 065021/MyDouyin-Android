@@ -111,13 +111,14 @@ fun SearchScreen(
 
         Spacer(Modifier.height(10.dp))
 
+        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 100.dp
         if (loading) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = c.accent)
             }
         } else if (result == null) {
             LazyColumn(
-                contentPadding = PaddingValues(bottom = 24.dp),
+                contentPadding = PaddingValues(bottom = navBottom),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 if (hotDy.isNotEmpty()) {
@@ -164,7 +165,7 @@ fun SearchScreen(
         } else {
             val r = result!!
             LazyColumn(
-                contentPadding = PaddingValues(bottom = 24.dp),
+                contentPadding = PaddingValues(bottom = navBottom),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 r.errors.forEach { (src, err) ->

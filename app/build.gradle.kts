@@ -13,8 +13,8 @@ android {
         applicationId = "dev.margbug.mydouyin.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.2.69-android"
+        versionCode = 2
+        versionName = "0.2.70-liquid-glass"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -93,6 +93,8 @@ dependencies {
     implementation(libs.androidx.media3.exoplayer.hls)
     implementation(libs.androidx.media3.exoplayer.dash)
     implementation(libs.androidx.media3.ui)
+    implementation(libs.androidx.media3.session)
+    implementation(libs.haze)
 
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)

@@ -32,12 +32,17 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.Player
 import coil3.compose.AsyncImage
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 import dev.margbug.mydouyin.core.CoreManager
 import dev.margbug.mydouyin.data.AppSettings
 import dev.margbug.mydouyin.data.CoreRepository
 import dev.margbug.mydouyin.data.model.*
+import dev.margbug.mydouyin.player.MediaTrackMeta
 import dev.margbug.mydouyin.ui.components.*
 import dev.margbug.mydouyin.ui.cupertino.CupertinoGlassSurface
+import dev.margbug.mydouyin.ui.cupertino.LocalHazeState
+import dev.margbug.mydouyin.ui.cupertino.LocalOnDarkMedia
 import dev.margbug.mydouyin.ui.cupertino.cupertinoPressScale
 import dev.margbug.mydouyin.ui.theme.LocalCupertinoColors
 import kotlinx.coroutines.launch
@@ -183,40 +188,68 @@ fun BiliPlayerScreen(
         Modifier.fillMaxWidth().aspectRatio(16f / 9f)
     }
 
+    val playerHaze = remember { HazeState() }
+    val pages = detail?.pages.orEmpty()
+    val currentPageIdx = pages.indexOfFirst { it.cid == currentCid }
+
     Column(modifier = containerMod) {
+        CompositionLocalProvider(
+            LocalHazeState provides playerHaze,
+            LocalOnDarkMedia provides true
+        ) {
         Box(
             modifier = playerModifier
                 .background(Color.Black)
                 .clickable { showControls = !showControls }
         ) {
-            if (proxyUrl != null) {
-                ExoVideoPlayer(
-                    url = proxyUrl,
-                    isActive = true,
-                    isPlayingRequested = isPlaying,
-                    speed = speed,
-                    repeatMode = Player.REPEAT_MODE_OFF,
-                    seekToMs = seekToMs,
-                    playbackClock = clock,
-                    onPositionUpdate = { p, d ->
-                        posMs = p
-                        if (d > 0) durMs = d
-                        seekToMs = null
-                    },
-                    onError = { error = it },
-                    modifier = Modifier.fillMaxSize()
+            Box(modifier = Modifier.fillMaxSize().hazeSource(playerHaze)) {
+                if (proxyUrl != null) {
+                    val trackMeta = remember(bvid, currentCid, detail?.video?.title) {
+                        val v = detail?.video
+                        MediaTrackMeta(
+                            id = "${bvid}_${currentCid}",
+                            title = v?.title ?: bvid,
+                            artist = v?.author ?: "哔哩哔哩",
+                            sourceLabel = "B站",
+                            artworkUrl = if (!v?.cover.isNullOrBlank()) CoreManager.imageUrl("bili", v!!.cover) else ""
+                        )
+                    }
+                    ExoVideoPlayer(
+                        url = proxyUrl,
+                        isActive = true,
+                        isPlayingRequested = isPlaying,
+                        speed = speed,
+                        repeatMode = Player.REPEAT_MODE_OFF,
+                        seekToMs = seekToMs,
+                        playbackClock = clock,
+                        mediaMeta = trackMeta,
+                        onPositionUpdate = { p, d ->
+                            posMs = p
+                            if (d > 0) durMs = d
+                            seekToMs = null
+                        },
+                        onIsPlayingChanged = { playing -> isPlaying = playing },
+                        onSkipNext = if (currentPageIdx in 0 until pages.lastIndex) {
+                            { loadPart(bvid, pages[currentPageIdx + 1].cid, currentQn) }
+                        } else null,
+                        onSkipPrevious = if (currentPageIdx > 0) {
+                            { loadPart(bvid, pages[currentPageIdx - 1].cid, currentQn) }
+                        } else null,
+                        onError = { error = it },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                DanmakuOverlay(
+                    items = danmakuList,
+                    clock = clock,
+                    enabled = showDanmaku,
+                    opacity = settings.danmakuOpacity,
+                    speedFactor = settings.danmakuSpeed,
+                    fontScale = settings.danmakuFontScale,
+                    areaRatio = settings.danmakuAreaRatio
                 )
             }
-
-            DanmakuOverlay(
-                items = danmakuList,
-                clock = clock,
-                enabled = showDanmaku,
-                opacity = settings.danmakuOpacity,
-                speedFactor = settings.danmakuSpeed,
-                fontScale = settings.danmakuFontScale,
-                areaRatio = settings.danmakuAreaRatio
-            )
 
             if (loading) {
                 CircularProgressIndicator(color = c.accent, modifier = Modifier.align(Alignment.Center))
@@ -337,6 +370,7 @@ fun BiliPlayerScreen(
                     }
                 }
             }
+        }
         }
 
         if (!fullscreen) {

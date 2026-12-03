@@ -2,10 +2,13 @@ package dev.margbug.mydouyin.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -50,9 +53,11 @@ import dev.margbug.mydouyin.data.model.DanmakuItem
 import dev.margbug.mydouyin.data.model.DyTab
 import dev.margbug.mydouyin.data.model.DyVideo
 import dev.margbug.mydouyin.data.model.HubHistoryItem
+import dev.margbug.mydouyin.player.MediaTrackMeta
 import dev.margbug.mydouyin.ui.components.*
 import dev.margbug.mydouyin.ui.cupertino.CupertinoGlassSurface
-import dev.margbug.mydouyin.ui.cupertino.CupertinoSegmentedControl
+import dev.margbug.mydouyin.ui.cupertino.LiquidGlassSegmentedControl
+import dev.margbug.mydouyin.ui.cupertino.LiquidGlassSurface
 import dev.margbug.mydouyin.ui.cupertino.cupertinoPressScale
 import dev.margbug.mydouyin.ui.theme.LocalCupertinoColors
 import kotlinx.coroutines.delay
@@ -70,6 +75,9 @@ fun DouyinScreen(
     settings: AppSettings,
     initialVideo: DyVideo? = null,
     isScreenActive: Boolean = true,
+    showSubTabs: Boolean = true,
+    onFullBleedStateChange: (Boolean) -> Unit = {},
+    onFullScreenOverlayChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val c = LocalCupertinoColors.current
@@ -91,6 +99,18 @@ fun DouyinScreen(
 
     var selectedGridVideo by remember { mutableStateOf<DyVideo?>(null) }
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(activeTab) {
+        onFullBleedStateChange(activeTab == DouyinSubTab.RECOMMEND)
+    }
+
+    LaunchedEffect(selectedGridVideo, activeLiveRoom) {
+        onFullScreenOverlayChange(selectedGridVideo != null || activeLiveRoom != null)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { onFullScreenOverlayChange(false) }
+    }
 
     fun loadMoreFeed() {
         if (feedLoading) return
@@ -147,6 +167,15 @@ fun DouyinScreen(
         return
     }
 
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val gridTopPad by animateDpAsState(
+        targetValue = statusTop + if (showSubTabs) 106.dp else 60.dp,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+        label = "dyGridTopPad"
+    )
+    val floatingBottomPad = navBottom + 100.dp
+
     Box(modifier = modifier.fillMaxSize()) {
         when (activeTab) {
             DouyinSubTab.RECOMMEND -> {
@@ -165,11 +194,11 @@ fun DouyinScreen(
                 )
             }
             DouyinSubTab.PICKS -> {
-                Column(modifier = Modifier.fillMaxSize().background(c.background).padding(top = 48.dp)) {
+                Column(modifier = Modifier.fillMaxSize().background(c.background).padding(top = gridTopPad)) {
                     if (picksTabs.isNotEmpty()) {
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
                         ) {
                             items(picksTabs, key = { it.id }) { tab ->
                                 val sel = selectedPicksTab == tab.id
@@ -200,7 +229,7 @@ fun DouyinScreen(
                     } else {
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(2),
-                            contentPadding = PaddingValues(14.dp),
+                            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = floatingBottomPad),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
@@ -230,7 +259,7 @@ fun DouyinScreen(
                 }
             }
             DouyinSubTab.LIVE -> {
-                Column(modifier = Modifier.fillMaxSize().background(c.background).padding(top = 48.dp)) {
+                Box(modifier = Modifier.fillMaxSize().background(c.background)) {
                     if (liveLoading && liveRooms.isEmpty()) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(color = c.accent)
@@ -238,9 +267,10 @@ fun DouyinScreen(
                     } else {
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(2),
-                            contentPadding = PaddingValues(14.dp),
+                            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = gridTopPad, bottom = floatingBottomPad),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxSize()
                         ) {
                             items(liveRooms, key = { it.id }) { room ->
                                 DouyinVideoCard(
@@ -255,17 +285,25 @@ fun DouyinScreen(
             }
         }
 
-        // iOS frosted segmented sub-tab bar
-        CupertinoSegmentedControl(
-            items = DouyinSubTab.entries,
-            selectedIndex = activeTab.ordinal,
-            labelOf = { it.label },
-            onSelect = { activeTab = DouyinSubTab.entries[it] },
+        // Hideable Liquid Glass segmented sub-tab bar floating under top mode capsule
+        AnimatedVisibility(
+            visible = showSubTabs,
+            enter = fadeIn() + slideInVertically { -it / 2 },
+            exit = fadeOut() + slideOutVertically { -it / 2 },
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = 8.dp)
-                .width(220.dp)
-        )
+                .statusBarsPadding()
+                .padding(top = 56.dp)
+        ) {
+            LiquidGlassSegmentedControl(
+                items = DouyinSubTab.entries,
+                selectedIndex = activeTab.ordinal,
+                labelOf = { it.label },
+                onSelect = { activeTab = DouyinSubTab.entries[it] },
+                height = 36.dp,
+                modifier = Modifier.width(224.dp)
+            )
+        }
     }
 }
 
@@ -304,6 +342,7 @@ private fun DouyinFeedPager(
     }
 
     val pagerState = rememberPagerState(pageCount = { videos.size })
+    val scope = rememberCoroutineScope()
     LaunchedEffect(pagerState.currentPage, videos.size) {
         if (pagerState.currentPage >= videos.size - 2) {
             onNeedMore()
@@ -319,7 +358,14 @@ private fun DouyinFeedPager(
             repo = repo,
             settings = settings,
             video = videos[page],
-            isActive = isScreenActive && pagerState.currentPage == page
+            isActive = isScreenActive && pagerState.currentPage == page,
+            hasFloatingBottomBar = true,
+            onSkipNext = if (page < videos.lastIndex) {
+                { scope.launch { pagerState.animateScrollToPage(page + 1) } }
+            } else null,
+            onSkipPrevious = if (page > 0) {
+                { scope.launch { pagerState.animateScrollToPage(page - 1) } }
+            } else null
         )
     }
 }
@@ -329,7 +375,10 @@ private fun DouyinVideoPage(
     repo: CoreRepository,
     settings: AppSettings,
     video: DyVideo,
-    isActive: Boolean
+    isActive: Boolean,
+    hasFloatingBottomBar: Boolean = false,
+    onSkipNext: (() -> Unit)? = null,
+    onSkipPrevious: (() -> Unit)? = null
 ) {
     val c = LocalCupertinoColors.current
     val haptic = LocalHapticFeedback.current
@@ -432,6 +481,15 @@ private fun DouyinVideoPage(
                             }
                     }
                 }
+                val trackMeta = remember(video.id) {
+                    MediaTrackMeta(
+                        id = video.id,
+                        title = video.desc.ifBlank { "@${video.author}" },
+                        artist = "@${video.author}",
+                        sourceLabel = "抖音 · 图文配乐",
+                        artworkUrl = CoreManager.imageUrl("dy", video.cover.ifBlank { video.poster })
+                    )
+                }
                 if (proxyUrl != null) {
                     ExoVideoPlayer(
                         url = proxyUrl,
@@ -439,11 +497,24 @@ private fun DouyinVideoPage(
                         isPlayingRequested = isPlaying,
                         speed = speed,
                         playbackClock = clock,
+                        mediaMeta = trackMeta,
+                        onIsPlayingChanged = { playing -> isPlaying = playing },
+                        onSkipNext = onSkipNext,
+                        onSkipPrevious = onSkipPrevious,
                         modifier = Modifier.size(1.dp)
                     )
                 }
             }
         } else {
+            val trackMeta = remember(video.id) {
+                MediaTrackMeta(
+                    id = video.id,
+                    title = video.desc.ifBlank { "@${video.author}" },
+                    artist = "@${video.author}",
+                    sourceLabel = "抖音",
+                    artworkUrl = CoreManager.imageUrl("dy", video.cover.ifBlank { video.poster })
+                )
+            }
             if (proxyUrl != null) {
                 ExoVideoPlayer(
                     url = proxyUrl,
@@ -452,10 +523,14 @@ private fun DouyinVideoPage(
                     speed = speed,
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT,
                     playbackClock = clock,
+                    mediaMeta = trackMeta,
                     onPositionUpdate = { p, d ->
                         posMs = p
                         if (d > 0) durMs = d
                     },
+                    onIsPlayingChanged = { playing -> isPlaying = playing },
+                    onSkipNext = onSkipNext,
+                    onSkipPrevious = onSkipPrevious,
                     onError = { playError = it },
                     modifier = Modifier.fillMaxSize()
                 )
@@ -475,7 +550,7 @@ private fun DouyinVideoPage(
                 speedFactor = settings.danmakuSpeed,
                 fontScale = settings.danmakuFontScale,
                 areaRatio = settings.danmakuAreaRatio,
-                modifier = Modifier.padding(top = 64.dp, bottom = 140.dp)
+                modifier = Modifier.statusBarsPadding().padding(top = 104.dp, bottom = 180.dp)
             )
         }
 
@@ -526,6 +601,7 @@ private fun DouyinVideoPage(
         }
 
         // Bottom info + subtle progress bar
+        val bottomDockClearance = if (hasFloatingBottomBar) 96.dp else 18.dp
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -535,7 +611,8 @@ private fun DouyinVideoPage(
                         listOf(Color.Transparent, Color.Black.copy(alpha = 0.80f))
                     )
                 )
-                .padding(start = 16.dp, end = 82.dp, bottom = 16.dp, top = 46.dp)
+                .navigationBarsPadding()
+                .padding(start = 16.dp, end = 82.dp, bottom = bottomDockClearance, top = 46.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
@@ -570,7 +647,8 @@ private fun DouyinVideoPage(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 12.dp, bottom = 20.dp)
+                .navigationBarsPadding()
+                .padding(end = 12.dp, bottom = bottomDockClearance + 2.dp)
         ) {
             AsyncImage(
                 model = CoreManager.imageUrl("dy", video.avatar),
@@ -775,27 +853,39 @@ private fun DouyinLivePlayerOverlay(
                 url = proxyUrl,
                 isActive = true,
                 repeatMode = Player.REPEAT_MODE_OFF,
+                mediaMeta = MediaTrackMeta(
+                    id = room.id,
+                    title = room.desc.ifBlank { "${room.author} 直播中" },
+                    artist = room.author,
+                    sourceLabel = "抖音直播",
+                    artworkUrl = CoreManager.imageUrl("dy", room.cover.ifBlank { room.poster })
+                ),
                 onError = { err = it },
                 modifier = Modifier.fillMaxSize()
             )
         } else {
             CircularProgressIndicator(color = Color.White, modifier = Modifier.align(Alignment.Center))
         }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        LiquidGlassSurface(
+            shape = RoundedCornerShape(22.dp),
+            onDarkMedia = true,
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .fillMaxWidth()
-                .background(Color.Black.copy(alpha = 0.48f))
                 .statusBarsPadding()
-                .padding(8.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
-            IconButton(onClick = onClose) {
-                Icon(Icons.Default.ArrowBackIosNew, contentDescription = "返回", tint = Color.White)
-            }
-            Column {
-                Text(room.author, color = Color.White, fontWeight = FontWeight.Bold)
-                Text(room.desc, color = Color.White.copy(alpha = 0.8f), maxLines = 1, style = MaterialTheme.typography.bodySmall)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+            ) {
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Default.ArrowBackIosNew, contentDescription = "返回", tint = Color.White)
+                }
+                Column {
+                    Text(room.author, color = Color.White, fontWeight = FontWeight.Bold)
+                    Text(room.desc, color = Color.White.copy(alpha = 0.8f), maxLines = 1, style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
         if (err != null) {

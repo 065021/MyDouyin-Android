@@ -79,7 +79,9 @@ fun HistoryScreen(
                 Text("暂无观看记录", color = c.secondaryLabel)
             }
             else -> LazyColumn(
-                contentPadding = PaddingValues(bottom = 24.dp),
+                contentPadding = PaddingValues(
+                    bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 100.dp
+                ),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize()
             ) {

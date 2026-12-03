@@ -65,12 +65,12 @@ fun CupertinoGlassSurface(
     color: Color? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val c = LocalCupertinoColors.current
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .background(color ?: c.glassFill)
-            .border(0.5.dp, c.glassBorder, shape),
+    LiquidGlassSurface(
+        modifier = modifier,
+        shape = shape,
+        tintOverride = color,
+        blurRadius = 22.dp,
+        elevation = 6.dp,
         content = content
     )
 }

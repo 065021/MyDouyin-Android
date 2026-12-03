@@ -1,5 +1,12 @@
 package dev.margbug.mydouyin.ui.screens
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -12,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import dev.margbug.mydouyin.core.AppLauncher
 import dev.margbug.mydouyin.core.CoreManager
 import dev.margbug.mydouyin.core.CoreState
@@ -49,6 +57,18 @@ fun SettingsScreen(
     val dyAppInstalled = remember { AppLauncher.findInstalledDouyinPackage(context) != null }
     val biliAppInstalled = remember { AppLauncher.findInstalledBiliPackage(context) != null }
     val hgAppInstalled = remember { AppLauncher.findInstalledHongguoPackage(context) != null }
+
+    var hasNotifPermission by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val notifLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotifPermission = granted
+    }
 
     fun refreshAccounts() {
         scope.launch {
@@ -134,9 +154,9 @@ fun SettingsScreen(
             }
         }
 
-        CupertinoGroupedSection(header = "外观与主题") {
+        CupertinoGroupedSection(header = "外观与 iOS 27 液态玻璃") {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("界面风格（iOS 18 Cupertino）", style = MaterialTheme.typography.bodyMedium, color = c.label, fontWeight = FontWeight.Medium)
+                Text("界面风格（iOS 27 Liquid Glass）", style = MaterialTheme.typography.bodyMedium, color = c.label, fontWeight = FontWeight.Medium)
                 CupertinoSegmentedControl(
                     items = ThemeMode.entries,
                     selectedIndex = settings.themeMode.ordinal,
@@ -147,6 +167,58 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
+            HorizontalDivider(thickness = 0.5.dp, color = c.separator, modifier = Modifier.padding(start = 16.dp))
+            CupertinoListRow(
+                title = "Liquid Glass 实时液态折射模糊",
+                subtitle = "开启实时视频与卡片背景折射模糊 + AGSL 高光边缘",
+                icon = Icons.Default.BlurOn,
+                iconBgColor = c.systemIndigo,
+                showDivider = false,
+                trailing = {
+                    CupertinoSwitch(
+                        checked = settings.liquidGlassEnabled,
+                        onCheckedChange = { v -> settingsStore.update { it.copy(liquidGlassEnabled = v) } }
+                    )
+                }
+            )
+        }
+
+        CupertinoGroupedSection(
+            header = "后台播放与 OPPO 流体云",
+            footer = "通过系统 Media3 MediaSession 媒体会话接入 ColorOS 流体云胶囊与锁屏媒体卡片，切出桌面或锁屏时可继续播放音频并切换上下集。"
+        ) {
+            CupertinoListRow(
+                title = "后台继续播放与流体云控制",
+                subtitle = if (settings.backgroundPlayEnabled) "已开启 · 退到后台保持播放并显示流体云胶囊" else "未开启 · 退到后台时自动暂停",
+                icon = Icons.Default.GraphicEq,
+                iconBgColor = c.accent,
+                trailing = {
+                    CupertinoSwitch(
+                        checked = settings.backgroundPlayEnabled,
+                        onCheckedChange = { v -> settingsStore.update { it.copy(backgroundPlayEnabled = v) } }
+                    )
+                }
+            )
+            CupertinoListRow(
+                title = "系统通知与流体云授权",
+                subtitle = if (hasNotifPermission) "已授权 · 播放时自动激活系统媒体卡片" else "未授权通知权限，点击立即开启以展示流体云",
+                value = if (hasNotifPermission) "管理" else "开启",
+                icon = Icons.Default.NotificationsActive,
+                iconBgColor = if (hasNotifPermission) c.systemGreen else c.systemOrange,
+                showChevron = true,
+                showDivider = false,
+                onClick = {
+                    if (!hasNotifPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        runCatching { context.startActivity(intent) }
+                    }
+                }
+            )
         }
 
         CupertinoGroupedSection(
@@ -236,7 +308,7 @@ fun SettingsScreen(
             )
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.navigationBarsPadding().height(104.dp))
     }
 
     if (showBiliQr) {

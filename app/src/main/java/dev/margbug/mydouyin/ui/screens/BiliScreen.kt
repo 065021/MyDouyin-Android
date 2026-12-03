@@ -1,5 +1,13 @@
 package dev.margbug.mydouyin.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,11 +38,13 @@ import dev.margbug.mydouyin.data.CoreRepository
 import dev.margbug.mydouyin.data.model.BiliLiveRoom
 import dev.margbug.mydouyin.data.model.BiliPartition
 import dev.margbug.mydouyin.data.model.BiliVideo
+import dev.margbug.mydouyin.player.MediaTrackMeta
 import dev.margbug.mydouyin.ui.components.ExoVideoPlayer
 import dev.margbug.mydouyin.ui.components.formatCount
 import dev.margbug.mydouyin.ui.components.formatDuration
 import dev.margbug.mydouyin.ui.cupertino.CupertinoGlassSurface
-import dev.margbug.mydouyin.ui.cupertino.CupertinoSegmentedControl
+import dev.margbug.mydouyin.ui.cupertino.LiquidGlassSegmentedControl
+import dev.margbug.mydouyin.ui.cupertino.LiquidGlassSurface
 import dev.margbug.mydouyin.ui.cupertino.cupertinoPressScale
 import dev.margbug.mydouyin.ui.theme.LocalCupertinoColors
 import kotlinx.coroutines.launch
@@ -50,6 +60,8 @@ private enum class BiliSubTab(val label: String) {
 @Composable
 fun BiliScreen(
     repo: CoreRepository,
+    showSubTabs: Boolean = true,
+    onFullScreenOverlayChange: (Boolean) -> Unit = {},
     onOpenVideo: (bvid: String, cid: Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -115,6 +127,14 @@ fun BiliScreen(
         loadData(reset = true)
     }
 
+    LaunchedEffect(activeLiveRoom) {
+        onFullScreenOverlayChange(activeLiveRoom != null)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { onFullScreenOverlayChange(false) }
+    }
+
     activeLiveRoom?.let { room ->
         BiliLiveOverlay(
             repo = repo,
@@ -124,107 +144,127 @@ fun BiliScreen(
         return
     }
 
-    Column(modifier = modifier.fillMaxSize().background(c.background)) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val contentTopPad by animateDpAsState(
+        targetValue = statusTop + if (showSubTabs) 104.dp else 60.dp,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+        label = "biliContentTopPad"
+    )
+    val floatingBottomPad = navBottom + 100.dp
+
+    Box(modifier = modifier.fillMaxSize().background(c.background)) {
+        Column(modifier = Modifier.fillMaxSize().padding(top = contentTopPad)) {
+            if (activeTab == BiliSubTab.REGION && homePartitions.isNotEmpty()) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
+                ) {
+                    items(homePartitions, key = { it.id }) { p ->
+                        val sel = p.id == selectedRegionTid
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (sel) c.accent else c.cardBackground)
+                                .border(0.5.dp, c.glassBorder, RoundedCornerShape(14.dp))
+                                .clickable { selectedRegionTid = p.id }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(p.name, color = if (sel) Color.White else c.label, style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
+            } else if (activeTab == BiliSubTab.RANK && rankPartitions.isNotEmpty()) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
+                ) {
+                    items(rankPartitions, key = { it.id }) { p ->
+                        val sel = p.id == selectedRankRid
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (sel) c.accent else c.cardBackground)
+                                .border(0.5.dp, c.glassBorder, RoundedCornerShape(14.dp))
+                                .clickable { selectedRankRid = p.id }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(p.name, color = if (sel) Color.White else c.label, style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
+            }
+
+            if (loading && videos.isEmpty() && liveRooms.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = c.accent)
+                }
+            } else if (error != null && videos.isEmpty() && liveRooms.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(error ?: "加载失败", color = c.secondaryLabel, modifier = Modifier.padding(16.dp))
+                        Button(
+                            onClick = { loadData(true) },
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = c.accent)
+                        ) { Text("重试") }
+                    }
+                }
+            } else if (activeTab == BiliSubTab.LIVE) {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = floatingBottomPad),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    items(liveRooms, key = { it.roomId }) { rm ->
+                        BiliLiveCard(room = rm, onClick = { activeLiveRoom = rm })
+                    }
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = floatingBottomPad),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    items(videos, key = { "${it.bvid}_${it.aid}" }) { v ->
+                        BiliVideoCard(video = v, onClick = { onOpenVideo(v.bvid, v.cid) })
+                    }
+                    if (activeTab != BiliSubTab.RANK && videos.isNotEmpty()) {
+                        item {
+                            Button(
+                                onClick = { loadData(false) },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = c.cardBackground, contentColor = c.systemBlue),
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("加载更多") }
+                        }
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showSubTabs,
+            enter = fadeIn() + slideInVertically { -it / 2 },
+            exit = fadeOut() + slideOutVertically { -it / 2 },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(top = 56.dp, start = 14.dp, end = 14.dp)
         ) {
-            CupertinoSegmentedControl(
+            LiquidGlassSegmentedControl(
                 items = BiliSubTab.entries,
                 selectedIndex = activeTab.ordinal,
                 labelOf = { it.label },
                 onSelect = { activeTab = BiliSubTab.entries[it] },
+                height = 36.dp,
                 modifier = Modifier.fillMaxWidth()
             )
-        }
-
-        if (activeTab == BiliSubTab.REGION && homePartitions.isNotEmpty()) {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
-            ) {
-                items(homePartitions, key = { it.id }) { p ->
-                    val sel = p.id == selectedRegionTid
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (sel) c.accent else c.cardBackground)
-                            .border(0.5.dp, c.glassBorder, RoundedCornerShape(14.dp))
-                            .clickable { selectedRegionTid = p.id }
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                    ) {
-                        Text(p.name, color = if (sel) Color.White else c.label, style = MaterialTheme.typography.labelLarge)
-                    }
-                }
-            }
-        } else if (activeTab == BiliSubTab.RANK && rankPartitions.isNotEmpty()) {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
-            ) {
-                items(rankPartitions, key = { it.id }) { p ->
-                    val sel = p.id == selectedRankRid
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (sel) c.accent else c.cardBackground)
-                            .border(0.5.dp, c.glassBorder, RoundedCornerShape(14.dp))
-                            .clickable { selectedRankRid = p.id }
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                    ) {
-                        Text(p.name, color = if (sel) Color.White else c.label, style = MaterialTheme.typography.labelLarge)
-                    }
-                }
-            }
-        }
-
-        if (loading && videos.isEmpty() && liveRooms.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = c.accent)
-            }
-        } else if (error != null && videos.isEmpty() && liveRooms.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(error ?: "加载失败", color = c.secondaryLabel, modifier = Modifier.padding(16.dp))
-                    Button(
-                        onClick = { loadData(true) },
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = c.accent)
-                    ) { Text("重试") }
-                }
-            }
-        } else if (activeTab == BiliSubTab.LIVE) {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                contentPadding = PaddingValues(14.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                items(liveRooms, key = { it.roomId }) { rm ->
-                    BiliLiveCard(room = rm, onClick = { activeLiveRoom = rm })
-                }
-            }
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                contentPadding = PaddingValues(14.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                items(videos, key = { "${it.bvid}_${it.aid}" }) { v ->
-                    BiliVideoCard(video = v, onClick = { onOpenVideo(v.bvid, v.cid) })
-                }
-                if (activeTab != BiliSubTab.RANK && videos.isNotEmpty()) {
-                    item {
-                        Button(
-                            onClick = { loadData(false) },
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = c.cardBackground, contentColor = c.systemBlue),
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("加载更多") }
-                    }
-                }
-            }
         }
     }
 }
@@ -373,27 +413,39 @@ private fun BiliLiveOverlay(
                 url = proxyUrl,
                 isActive = true,
                 repeatMode = Player.REPEAT_MODE_OFF,
+                mediaMeta = MediaTrackMeta(
+                    id = room.roomId.toString(),
+                    title = room.title,
+                    artist = room.uname,
+                    sourceLabel = "B站直播",
+                    artworkUrl = CoreManager.imageUrl("bili", room.cover)
+                ),
                 onError = { err = it },
                 modifier = Modifier.fillMaxSize()
             )
         } else {
             CircularProgressIndicator(color = Color.White, modifier = Modifier.align(Alignment.Center))
         }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        LiquidGlassSurface(
+            shape = RoundedCornerShape(22.dp),
+            onDarkMedia = true,
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .fillMaxWidth()
-                .background(Color.Black.copy(alpha = 0.5f))
                 .statusBarsPadding()
-                .padding(8.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
-            IconButton(onClick = onClose) {
-                Icon(Icons.Default.ArrowBackIosNew, contentDescription = "返回", tint = Color.White)
-            }
-            Column {
-                Text(room.title, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1)
-                Text(room.uname, color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+            ) {
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Default.ArrowBackIosNew, contentDescription = "返回", tint = Color.White)
+                }
+                Column {
+                    Text(room.title, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(room.uname, color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
         if (err != null) {

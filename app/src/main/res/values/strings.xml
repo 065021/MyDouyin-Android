@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">MyDouyin</string>
+    <string name="playback_channel_name">后台播放与流体云</string>
 </resources>
