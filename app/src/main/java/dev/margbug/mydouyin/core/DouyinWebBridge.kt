@@ -87,13 +87,13 @@ object DouyinWebBridge {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private suspend fun ensureReady(context: Context): WebView = readyMutex.withLock {
+    private suspend fun ensureReady(context: Context, forceFullPage: Boolean = false): WebView = readyMutex.withLock {
         val appCtx = context.applicationContext
         return@withLock withContext(Dispatchers.Main) {
             touch()
             var wv = webView
             var startedSignOnly = false
-            var wantFullPage = false
+            var wantFullPage = forceFullPage
 
             if (wv == null) {
                 wv = WebView(appCtx).apply {
@@ -109,11 +109,20 @@ object DouyinWebBridge {
                         ): Boolean = false
                     }
                     addJavascriptInterface(JsBridge(), "mdBridge")
-                    signOnly = true
-                    startedSignOnly = true
-                    loadDataWithBaseURL(DOUYIN_HOME, SIGN_PAGE_HTML, "text/html", "utf-8", null)
+                    if (forceFullPage) {
+                        signOnly = false
+                        loadUrl(DOUYIN_HOME)
+                    } else {
+                        signOnly = true
+                        startedSignOnly = true
+                        loadDataWithBaseURL(DOUYIN_HOME, SIGN_PAGE_HTML, "text/html", "utf-8", null)
+                    }
                 }
                 webView = wv
+            } else if (forceFullPage && signOnly) {
+                signOnly = false
+                wantFullPage = true
+                wv.loadUrl(DOUYIN_HOME)
             } else {
                 wantFullPage = !signOnly
             }
@@ -166,12 +175,30 @@ object DouyinWebBridge {
         commentId: String,
         cursor: Int = 0
     ): CommentsResponse {
-        val wv = ensureReady(context)
         val encVid = URLEncoder.encode(videoId, StandardCharsets.UTF_8.name())
         val encCid = URLEncoder.encode(commentId, StandardCharsets.UTF_8.name())
         val apiPath =
             "/aweme/v1/web/comment/list/reply/?device_platform=webapp&aid=6383&channel=channel_pc_web&pc_client_type=1&version_code=190500&version_name=19.5.0&cookie_enabled=true&item_id=$encVid&comment_id=$encCid&cut_version=1&cursor=$cursor&count=20&item_type=0&whale_cut_token=&rcFT="
 
+        val firstWv = ensureReady(context, forceFullPage = false)
+        val wasSignOnly = signOnly
+        val firstAttempt = runCatching { executeReplyFetch(firstWv, apiPath, cursor) }
+        val firstVal = firstAttempt.getOrNull()
+        if (firstVal != null && (firstVal.items.isNotEmpty() || !wasSignOnly || cursor > 0)) {
+            return firstVal
+        }
+        if (wasSignOnly) {
+            val fullWv = ensureReady(context, forceFullPage = true)
+            return executeReplyFetch(fullWv, apiPath, cursor)
+        }
+        return firstAttempt.getOrThrow()
+    }
+
+    private suspend fun executeReplyFetch(
+        wv: WebView,
+        apiPath: String,
+        cursor: Int
+    ): CommentsResponse {
         val reqId = UUID.randomUUID().toString()
         val deferred = CompletableDeferred<String>()
         pending[reqId] = deferred
@@ -212,6 +239,9 @@ object DouyinWebBridge {
         }
     }
 
+    private fun JSONObject.optCleanString(key: String): String =
+        if (isNull(key)) "" else optString(key, "").takeUnless { it == "null" }.orEmpty()
+
     private fun parseRepliesJson(raw: String, prevCursor: Int): CommentsResponse {
         val root = JSONObject(raw)
         val statusCode = root.optInt("status_code", 0)
@@ -231,21 +261,22 @@ object DouyinWebBridge {
                     for (k in 0 until imgArr.length()) {
                         val im = imgArr.optJSONObject(k) ?: continue
                         val u = im.optJSONObject("origin_url")?.optJSONArray("url_list")?.optString(0)
-                            ?.takeIf { it.isNotBlank() }
-                            ?: im.optJSONObject("medium_url")?.optJSONArray("url_list")?.optString(0).orEmpty()
+                            ?.takeIf { it.isNotBlank() && it != "null" }
+                            ?: im.optJSONObject("medium_url")?.optJSONArray("url_list")?.optString(0)
+                                ?.takeIf { it != "null" }.orEmpty()
                         if (u.isNotBlank()) pics.add(u)
                     }
                 }
-                val cid = c.opt("cid")?.toString().orEmpty()
+                val cid = c.optCleanString("cid")
                 items.add(
                     UnifiedComment(
                         id = cid,
-                        author = user?.optString("nickname").orEmpty(),
-                        authorId = user?.optString("sec_uid").orEmpty(),
-                        avatar = avatar,
-                        text = c.optString("text"),
-                        place = c.optString("ip_label"),
-                        replyTo = c.optString("reply_to_username"),
+                        author = user?.optCleanString("nickname").orEmpty(),
+                        authorId = user?.optCleanString("sec_uid").orEmpty(),
+                        avatar = if (avatar == "null") "" else avatar,
+                        text = c.optCleanString("text"),
+                        place = c.optCleanString("ip_label"),
+                        replyTo = c.optCleanString("reply_to_username"),
                         likes = c.optLong("digg_count", 0L),
                         replies = c.optLong("reply_comment_total", 0L),
                         createdAt = c.optLong("create_time", 0L) * 1000L,

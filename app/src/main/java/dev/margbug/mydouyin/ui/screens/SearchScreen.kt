@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -17,6 +18,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -28,7 +31,7 @@ import dev.margbug.mydouyin.data.model.BiliVideo
 import dev.margbug.mydouyin.data.model.DyVideo
 import dev.margbug.mydouyin.data.model.HgSeries
 import dev.margbug.mydouyin.ui.cupertino.CupertinoGroupedSection
-import dev.margbug.mydouyin.ui.cupertino.CupertinoSegmentedControl
+import dev.margbug.mydouyin.ui.cupertino.LiquidGlassSegmentedControl
 import dev.margbug.mydouyin.ui.cupertino.cupertinoPressScale
 import dev.margbug.mydouyin.ui.state.SearchSessionState
 import dev.margbug.mydouyin.ui.theme.LocalCupertinoColors
@@ -44,11 +47,15 @@ fun SearchScreen(
 ) {
     val c = LocalCupertinoColors.current
     val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val sourceTabs = remember { listOf("all" to "全部", "douyin" to "抖音", "hongguo" to "红果", "bili" to "B站") }
 
     fun performSearch(q: String) {
         val trimmed = q.trim()
         if (trimmed.isEmpty()) return
+        focusManager.clearFocus()
+        keyboardController?.hide()
         state.query = trimmed
         val srcKey = sourceTabs[state.selectedIdx].first
         val sources = if (srcKey == "all") "douyin,hongguo,bili" else srcKey
@@ -92,15 +99,25 @@ fun SearchScreen(
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { performSearch(state.query) }),
             trailingIcon = {
-                IconButton(onClick = { performSearch(state.query) }) {
-                    Icon(Icons.Default.Search, contentDescription = "搜索", tint = c.accent)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (state.query.isNotEmpty()) {
+                        IconButton(onClick = {
+                            state.query = ""
+                            state.result = null
+                        }) {
+                            Icon(Icons.Default.Close, contentDescription = "清除", tint = c.secondaryLabel)
+                        }
+                    }
+                    IconButton(onClick = { performSearch(state.query) }) {
+                        Icon(Icons.Default.Search, contentDescription = "搜索", tint = c.accent)
+                    }
                 }
             },
             modifier = Modifier.fillMaxWidth()
         )
 
         Spacer(Modifier.height(10.dp))
-        CupertinoSegmentedControl(
+        LiquidGlassSegmentedControl(
             items = sourceTabs,
             selectedIndex = state.selectedIdx,
             labelOf = { it.second },
@@ -108,6 +125,7 @@ fun SearchScreen(
                 state.selectedIdx = idx
                 if (state.query.isNotBlank()) performSearch(state.query)
             },
+            height = 36.dp,
             modifier = Modifier.fillMaxWidth()
         )
 
@@ -166,35 +184,45 @@ fun SearchScreen(
             }
         } else {
             val r = state.result!!
-            LazyColumn(
-                state = state.listState,
-                contentPadding = PaddingValues(bottom = navBottom),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                r.errors.forEach { (src, err) ->
-                    item {
-                        Text("$src 搜索提示：$err", style = MaterialTheme.typography.bodySmall, color = c.systemRed)
-                    }
+            if (r.hongguo.isEmpty() && r.bili.isEmpty() && r.douyin.isEmpty() && r.errors.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "未找到与「${state.query}」相关的内容",
+                        color = c.secondaryLabel,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
                 }
-
-                if (r.hongguo.isNotEmpty()) {
-                    item { Text("红果短剧", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = c.label) }
-                    items(r.hongguo, key = { "hg_${it.id}" }) { s ->
-                        SearchHgRow(series = s, onClick = { onOpenHongguoSeries(s.id, 1) })
+            } else {
+                LazyColumn(
+                    state = state.listState,
+                    contentPadding = PaddingValues(bottom = navBottom),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    r.errors.forEach { (src, err) ->
+                        item {
+                            Text("$src 搜索提示：$err", style = MaterialTheme.typography.bodySmall, color = c.systemRed)
+                        }
                     }
-                }
 
-                if (r.bili.isNotEmpty()) {
-                    item { Text("哔哩哔哩", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = c.label) }
-                    items(r.bili, key = { "bili_${it.bvid}_${it.aid}" }) { v ->
-                        SearchBiliRow(video = v, onClick = { onOpenBiliVideo(v.bvid, v.cid) })
+                    if (r.hongguo.isNotEmpty()) {
+                        item { Text("红果短剧", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = c.label) }
+                        items(r.hongguo, key = { "hg_${it.id}" }) { s ->
+                            SearchHgRow(series = s, onClick = { onOpenHongguoSeries(s.id, 1) })
+                        }
                     }
-                }
 
-                if (r.douyin.isNotEmpty()) {
-                    item { Text("抖音", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = c.label) }
-                    items(r.douyin, key = { "dy_${it.id}" }) { v ->
-                        SearchDyRow(video = v, onClick = { onOpenDouyinVideo(v) })
+                    if (r.bili.isNotEmpty()) {
+                        item { Text("哔哩哔哩", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = c.label) }
+                        items(r.bili, key = { "bili_${it.bvid}_${it.aid}" }) { v ->
+                            SearchBiliRow(video = v, onClick = { onOpenBiliVideo(v.bvid, v.cid) })
+                        }
+                    }
+
+                    if (r.douyin.isNotEmpty()) {
+                        item { Text("抖音", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = c.label) }
+                        items(r.douyin, key = { "dy_${it.id}" }) { v ->
+                            SearchDyRow(video = v, onClick = { onOpenDouyinVideo(v) })
+                        }
                     }
                 }
             }

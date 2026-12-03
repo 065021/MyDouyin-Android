@@ -185,6 +185,9 @@ fun MainShell(
                                 initialBvid = ov.bvid,
                                 initialCid = ov.cid,
                                 onOpenVideo = { bvid, cid -> overlay = OverlayRoute.BiliPlayer(bvid, cid) },
+                                onPreferredQnChanged = { qn ->
+                                    settingsStore.update { it.copy(biliPreferredQn = qn) }
+                                },
                                 onBack = { overlay = OverlayRoute.None }
                             )
                             OverlayRoute.None -> {

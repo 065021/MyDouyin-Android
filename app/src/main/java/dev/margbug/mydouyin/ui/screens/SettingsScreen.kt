@@ -31,8 +31,8 @@ import dev.margbug.mydouyin.data.model.BiliAccount
 import dev.margbug.mydouyin.data.model.DyUser
 import dev.margbug.mydouyin.ui.cupertino.CupertinoGroupedSection
 import dev.margbug.mydouyin.ui.cupertino.CupertinoListRow
-import dev.margbug.mydouyin.ui.cupertino.CupertinoSegmentedControl
 import dev.margbug.mydouyin.ui.cupertino.CupertinoSwitch
+import dev.margbug.mydouyin.ui.cupertino.LiquidGlassSegmentedControl
 import dev.margbug.mydouyin.ui.theme.LocalCupertinoColors
 import kotlinx.coroutines.launch
 
@@ -157,13 +157,14 @@ fun SettingsScreen(
         CupertinoGroupedSection(header = "外观与 OPPO 柔光视效") {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("界面风格（ColorOS 柔光视效）", style = MaterialTheme.typography.bodyMedium, color = c.label, fontWeight = FontWeight.Medium)
-                CupertinoSegmentedControl(
+                LiquidGlassSegmentedControl(
                     items = ThemeMode.entries,
                     selectedIndex = settings.themeMode.ordinal,
                     labelOf = { it.label },
                     onSelect = { idx ->
                         settingsStore.update { it.copy(themeMode = ThemeMode.entries[idx]) }
                     },
+                    height = 36.dp,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -271,13 +272,30 @@ fun SettingsScreen(
                 Text("默认播放倍速", style = MaterialTheme.typography.bodyMedium, color = c.label, fontWeight = FontWeight.Medium)
                 val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
                 val selIdx = speeds.indexOf(settings.defaultSpeed).coerceAtLeast(1)
-                CupertinoSegmentedControl(
+                LiquidGlassSegmentedControl(
                     items = speeds,
                     selectedIndex = selIdx,
                     labelOf = { "${it}x" },
                     onSelect = { idx ->
                         settingsStore.update { it.copy(defaultSpeed = speeds[idx]) }
                     },
+                    height = 36.dp,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            HorizontalDivider(thickness = 0.5.dp, color = c.separator, modifier = Modifier.padding(start = 16.dp))
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("B站默认清晰度", style = MaterialTheme.typography.bodyMedium, color = c.label, fontWeight = FontWeight.Medium)
+                val qnOptions = remember { listOf(32 to "480P", 64 to "720P", 80 to "1080P", 112 to "1080P+") }
+                val qnIdx = qnOptions.indexOfFirst { it.first == settings.biliPreferredQn }.coerceAtLeast(2)
+                LiquidGlassSegmentedControl(
+                    items = qnOptions,
+                    selectedIndex = qnIdx,
+                    labelOf = { it.second },
+                    onSelect = { idx ->
+                        settingsStore.update { it.copy(biliPreferredQn = qnOptions[idx].first) }
+                    },
+                    height = 36.dp,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -293,6 +311,13 @@ fun SettingsScreen(
                 is CoreState.Ready -> if (s.hgReady) "已连接（CENC AES-128-CTR 流式解密就绪）" else "未连接"
                 else -> "等待中"
             }
+            val versionLabel = remember {
+                runCatching {
+                    val info = context.packageManager.getPackageInfo(context.packageName, 0)
+                    val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
+                    "v${info.versionName.orEmpty()} (build $code)"
+                }.getOrDefault("未知版本")
+            }
             CupertinoListRow(
                 title = "核心引擎",
                 subtitle = statusStr,
@@ -303,7 +328,13 @@ fun SettingsScreen(
                 title = "红果协议桥接",
                 subtitle = hgStr,
                 icon = Icons.Default.Security,
-                iconBgColor = c.systemPurple,
+                iconBgColor = c.systemPurple
+            )
+            CupertinoListRow(
+                title = "应用版本",
+                subtitle = versionLabel,
+                icon = Icons.Default.Info,
+                iconBgColor = c.systemBlue,
                 showDivider = false
             )
         }

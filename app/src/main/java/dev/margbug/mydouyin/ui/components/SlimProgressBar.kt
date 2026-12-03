@@ -85,9 +85,11 @@ fun SlimProgressBar(
                                 ?: event.changes.firstOrNull()
                                 ?: break
                             if (!change.pressed) {
-                                change.consume()
-                                val commitFrac = if (horizontalLocked) dragFrac else (change.position.x / w).coerceIn(0f, 1f)
-                                onSeek((commitFrac * durMs).toLong().coerceIn(0L, durMs))
+                                if (!change.isConsumed && (horizontalLocked || !moved)) {
+                                    change.consume()
+                                    val commitFrac = if (horizontalLocked) dragFrac else (change.position.x / w).coerceIn(0f, 1f)
+                                    onSeek((commitFrac * durMs).toLong().coerceIn(0L, durMs))
+                                }
                                 break
                             }
                             val dx = change.position.x - startX

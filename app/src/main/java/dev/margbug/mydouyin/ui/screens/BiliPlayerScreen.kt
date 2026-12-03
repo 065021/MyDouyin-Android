@@ -62,6 +62,7 @@ fun BiliPlayerScreen(
     initialBvid: String,
     initialCid: Long = 0L,
     onOpenVideo: (bvid: String, cid: Long) -> Unit,
+    onPreferredQnChanged: (Int) -> Unit = {},
     onBack: () -> Unit
 ) {
     val c = LocalCupertinoColors.current
@@ -128,7 +129,7 @@ fun BiliPlayerScreen(
         val rid = routeId
         routeId = ""
         if (rid.isNotBlank()) {
-            scope.launch { repo.releaseStream(rid) }
+            kotlinx.coroutines.MainScope().launch { repo.releaseStream(rid) }
         }
     }
 
@@ -279,6 +280,11 @@ fun BiliPlayerScreen(
                             onSkipPrevious = if (currentPageIdx > 0) {
                                 { loadPart(bvid, pages[currentPageIdx - 1].cid, currentQn) }
                             } else null,
+                            onEnded = {
+                                if (currentPageIdx in 0 until pages.lastIndex) {
+                                    loadPart(bvid, pages[currentPageIdx + 1].cid, currentQn)
+                                }
+                            },
                             onError = { error = it },
                             modifier = Modifier.fillMaxSize()
                         )
@@ -331,6 +337,25 @@ fun BiliPlayerScreen(
                     )
                 }
 
+                if (!isPlaying && !loading && error == null) {
+                    SoftLightSurface(
+                        shape = CircleShape,
+                        onDarkMedia = true,
+                        blurRadius = 22.dp,
+                        modifier = Modifier
+                            .size(64.dp)
+                            .align(Alignment.Center)
+                            .clickable { isPlaying = true }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = "播放",
+                            tint = Color.White,
+                            modifier = Modifier.size(36.dp).align(Alignment.Center)
+                        )
+                    }
+                }
+
                 if (showControls) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -353,22 +378,6 @@ fun BiliPlayerScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.weight(1f)
                         )
-                        if (qualities.isNotEmpty()) {
-                            CupertinoGlassSurface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color.White.copy(alpha = 0.16f),
-                                modifier = Modifier
-                                    .padding(end = 6.dp)
-                                    .clickable { showQualityPicker = true }
-                            ) {
-                                Text(
-                                    text = qualityLabel.ifBlank { "清晰度" },
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                )
-                            }
-                        }
                     }
 
                     val dockMenuActions = buildList {
@@ -642,6 +651,7 @@ fun BiliPlayerScreen(
             onSelect = { idx ->
                 val next = qualities[idx]
                 showQualityPicker = false
+                onPreferredQnChanged(next.qn)
                 loadPart(bvid, currentCid, next.qn, resumePosMs = posMs)
             },
             onDismiss = { showQualityPicker = false }

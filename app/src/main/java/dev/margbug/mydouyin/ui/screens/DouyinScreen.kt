@@ -1079,20 +1079,29 @@ private fun DouyinFullScreenSinglePlayer(
     video: DyVideo,
     onClose: () -> Unit
 ) {
+    var widescreenActive by remember { mutableStateOf(false) }
     BackHandler { onClose() }
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-        DouyinVideoPage(repo = repo, settings = settings, video = video, isActive = true)
-        CupertinoGlassSurface(
-            shape = CircleShape,
-            color = Color.Black.copy(alpha = 0.45f),
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .statusBarsPadding()
-                .padding(12.dp)
-                .size(40.dp)
-                .clickable(onClick = onClose)
-        ) {
-            Icon(Icons.Default.ArrowBackIosNew, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(18.dp).align(Alignment.Center))
+        DouyinVideoPage(
+            repo = repo,
+            settings = settings,
+            video = video,
+            isActive = true,
+            onWidescreenChange = { widescreenActive = it }
+        )
+        if (!widescreenActive) {
+            CupertinoGlassSurface(
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.45f),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .padding(12.dp)
+                    .size(40.dp)
+                    .clickable(onClick = onClose)
+            ) {
+                Icon(Icons.Default.ArrowBackIosNew, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(18.dp).align(Alignment.Center))
+            }
         }
     }
 }
@@ -1103,13 +1112,45 @@ private fun DouyinLivePlayerOverlay(
     room: DyVideo,
     onClose: () -> Unit
 ) {
-    BackHandler { onClose() }
+    val c = LocalCupertinoColors.current
+    val activity = LocalContext.current as? Activity
+    var fullscreen by remember { mutableStateOf(false) }
+    var showControls by remember { mutableStateOf(true) }
+    var isPlaying by remember(room.id) { mutableStateOf(true) }
     var proxyUrl by remember(room.id) { mutableStateOf<String?>(null) }
     var routeId by remember(room.id) { mutableStateOf("") }
     var err by remember(room.id) { mutableStateOf<String?>(null) }
+    var reloadTrigger by remember(room.id) { mutableIntStateOf(0) }
+
+    fun setFullscreen(enabled: Boolean) {
+        fullscreen = enabled
+        activity?.let { act ->
+            act.requestedOrientation = if (enabled) {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+            val controller = WindowCompat.getInsetsController(act.window, act.window.decorView)
+            if (enabled) {
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+                controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            } else {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
+    BackHandler {
+        if (fullscreen) setFullscreen(false) else onClose()
+    }
 
     DisposableEffect(room.id) {
         onDispose {
+            activity?.let { act ->
+                act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                WindowCompat.getInsetsController(act.window, act.window.decorView)
+                    .show(WindowInsetsCompat.Type.systemBars())
+            }
             val rid = routeId
             if (rid.isNotBlank()) {
                 kotlinx.coroutines.MainScope().launch { repo.releaseStream(rid) }
@@ -1117,7 +1158,8 @@ private fun DouyinLivePlayerOverlay(
         }
     }
 
-    LaunchedEffect(room.id) {
+    LaunchedEffect(room.id, reloadTrigger) {
+        err = null
         val webRid = room.live?.webRid.orEmpty()
         if (webRid.isBlank()) {
             err = "缺少直播间 WebRID"
@@ -1131,11 +1173,22 @@ private fun DouyinLivePlayerOverlay(
             .onFailure { err = it.message }
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .pointerInput(room.id) {
+                detectTapGestures(
+                    onTap = { showControls = !showControls },
+                    onDoubleTap = { isPlaying = !isPlaying }
+                )
+            }
+    ) {
         if (proxyUrl != null) {
             ExoVideoPlayer(
                 url = proxyUrl,
                 isActive = true,
+                isPlayingRequested = isPlaying,
                 repeatMode = Player.REPEAT_MODE_OFF,
                 mediaMeta = MediaTrackMeta(
                     id = room.id,
@@ -1144,36 +1197,80 @@ private fun DouyinLivePlayerOverlay(
                     sourceLabel = "抖音直播",
                     artworkUrl = CoreManager.imageUrl("dy", room.cover.ifBlank { room.poster }).orEmpty()
                 ),
+                onIsPlayingChanged = { isPlaying = it },
                 onError = { err = it },
                 modifier = Modifier.fillMaxSize()
             )
-        } else {
+        } else if (err == null) {
             CircularProgressIndicator(color = Color.White, modifier = Modifier.align(Alignment.Center))
         }
-        SoftLightSurface(
-            shape = RoundedCornerShape(22.dp),
-            onDarkMedia = true,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 8.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+
+        if (!isPlaying && err == null) {
+            SoftLightSurface(
+                shape = CircleShape,
+                onDarkMedia = true,
+                blurRadius = 22.dp,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(64.dp)
+                    .clickable { isPlaying = true }
             ) {
-                IconButton(onClick = onClose) {
-                    Icon(Icons.Default.ArrowBackIosNew, contentDescription = "返回", tint = Color.White)
-                }
-                Column {
-                    Text(room.author, color = Color.White, fontWeight = FontWeight.Bold)
-                    Text(room.desc, color = Color.White.copy(alpha = 0.8f), maxLines = 1, style = MaterialTheme.typography.bodySmall)
+                Icon(Icons.Default.PlayArrow, contentDescription = "播放", tint = Color.White, modifier = Modifier.size(36.dp).align(Alignment.Center))
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showControls,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.TopStart)
+        ) {
+            SoftLightSurface(
+                shape = RoundedCornerShape(22.dp),
+                onDarkMedia = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                ) {
+                    IconButton(onClick = { if (fullscreen) setFullscreen(false) else onClose() }) {
+                        Icon(Icons.Default.ArrowBackIosNew, contentDescription = "返回", tint = Color.White)
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(room.author, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(room.desc, color = Color.White.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                    }
+                    IconButton(onClick = { setFullscreen(!fullscreen) }) {
+                        Icon(
+                            imageVector = if (fullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                            contentDescription = "横屏切换",
+                            tint = Color.White
+                        )
+                    }
                 }
             }
         }
+
         if (err != null) {
-            Text(err ?: "", color = Color(0xFFFF6961), modifier = Modifier.align(Alignment.Center).padding(24.dp))
+            SoftLightSurface(
+                shape = RoundedCornerShape(16.dp),
+                onDarkMedia = true,
+                modifier = Modifier.align(Alignment.Center).padding(24.dp)
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(16.dp)) {
+                    Text(err ?: "", color = Color(0xFFFF6961), style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = { reloadTrigger++ },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = c.accent)
+                    ) { Text("重试") }
+                }
+            }
         }
     }
 }

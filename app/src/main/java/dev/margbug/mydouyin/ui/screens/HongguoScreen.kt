@@ -519,7 +519,10 @@ private fun HongguoFeedVideoPage(
                             longPressBoosting = false
                         }
                     },
-                    onTap = { showControls = !showControls },
+                    onTap = {
+                        showControls = !showControls
+                        if (!showControls) menuExpanded = false
+                    },
                     onDoubleTap = { isPlaying = !isPlaying },
                     onLongPress = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -600,12 +603,16 @@ private fun HongguoFeedVideoPage(
         }
 
         if (!isPlaying && errMsg == null) {
-            CupertinoGlassSurface(
+            SoftLightSurface(
                 shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.45f),
-                modifier = Modifier.align(Alignment.Center).size(66.dp)
+                onDarkMedia = true,
+                blurRadius = 22.dp,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(64.dp)
+                    .clickable { isPlaying = true }
             ) {
-                Icon(Icons.Default.PlayArrow, contentDescription = "播放", tint = Color.White, modifier = Modifier.size(38.dp).align(Alignment.Center))
+                Icon(Icons.Default.PlayArrow, contentDescription = "播放", tint = Color.White, modifier = Modifier.size(36.dp).align(Alignment.Center))
             }
         }
 

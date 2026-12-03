@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -206,6 +207,9 @@ fun HongguoPlayerScreen(
 
                     if (showEpisodesSheet) {
                         val currentEp = eps.getOrNull(activePageIndex)
+                        val epGridState = rememberLazyGridState(
+                            initialFirstVisibleItemIndex = (activePageIndex - 4).coerceAtLeast(0)
+                        )
                         CupertinoSheet(onDismissRequest = { showEpisodesSheet = false }) {
                             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                                 Text(
@@ -216,11 +220,12 @@ fun HongguoPlayerScreen(
                                     modifier = Modifier.padding(bottom = 12.dp)
                                 )
                                 LazyVerticalGrid(
-                                    columns = GridCells.Fixed(4),
+                                    state = epGridState,
+                                    columns = GridCells.Fixed(if (widescreenMode) 6 else 4),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                     contentPadding = PaddingValues(bottom = 24.dp),
-                                    modifier = Modifier.heightIn(max = 380.dp)
+                                    modifier = Modifier.heightIn(max = if (widescreenMode) 220.dp else 380.dp)
                                 ) {
                                     items(eps, key = { it.id }) { ep ->
                                         val selected = ep.id == currentEp?.id
@@ -497,12 +502,16 @@ private fun HongguoEpisodePage(
         }
 
         if (!isPlaying && !loadingStream && errMsg == null) {
-            CupertinoGlassSurface(
+            SoftLightSurface(
                 shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.45f),
-                modifier = Modifier.size(66.dp).align(Alignment.Center)
+                onDarkMedia = true,
+                blurRadius = 22.dp,
+                modifier = Modifier
+                    .size(64.dp)
+                    .align(Alignment.Center)
+                    .clickable { isPlaying = true }
             ) {
-                Icon(Icons.Default.PlayArrow, contentDescription = "播放", tint = Color.White, modifier = Modifier.size(38.dp).align(Alignment.Center))
+                Icon(Icons.Default.PlayArrow, contentDescription = "播放", tint = Color.White, modifier = Modifier.size(36.dp).align(Alignment.Center))
             }
         }
 

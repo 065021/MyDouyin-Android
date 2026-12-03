@@ -24,6 +24,7 @@ import dev.margbug.mydouyin.core.CoreManager
 import dev.margbug.mydouyin.data.CoreRepository
 import dev.margbug.mydouyin.data.model.HubHistoryItem
 import dev.margbug.mydouyin.ui.components.formatRelativeDate
+import dev.margbug.mydouyin.ui.cupertino.LiquidGlassSegmentedControl
 import dev.margbug.mydouyin.ui.cupertino.cupertinoPressScale
 import dev.margbug.mydouyin.ui.state.HistorySessionState
 import dev.margbug.mydouyin.ui.theme.LocalCupertinoColors
@@ -37,6 +38,9 @@ fun HistoryScreen(
 ) {
     val c = LocalCupertinoColors.current
     val scope = rememberCoroutineScope()
+    var showClearConfirm by remember { mutableStateOf(false) }
+    var selectedFilter by remember { mutableIntStateOf(0) }
+    val filters = remember { listOf("all" to "全部", "douyin" to "抖音", "hongguo" to "红果", "bili" to "B站") }
 
     fun refreshHistory(showSpinner: Boolean = true) {
         scope.launch {
@@ -53,6 +57,11 @@ fun HistoryScreen(
 
     LaunchedEffect(Unit) {
         refreshHistory(showSpinner = !state.loaded)
+    }
+
+    val filteredItems = remember(state.items, selectedFilter) {
+        val key = filters[selectedFilter].first
+        if (key == "all") state.items else state.items.filter { it.src == key }
     }
 
     Column(
@@ -74,11 +83,7 @@ fun HistoryScreen(
                     Icon(Icons.Default.Refresh, contentDescription = "刷新", tint = c.systemBlue)
                 }
                 if (state.items.isNotEmpty()) {
-                    TextButton(onClick = {
-                        scope.launch {
-                            runCatching { repo.clearHistory() }.onSuccess { state.items = emptyList() }
-                        }
-                    }) {
+                    TextButton(onClick = { showClearConfirm = true }) {
                         Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = c.systemRed, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("清空", color = c.systemRed)
@@ -86,6 +91,15 @@ fun HistoryScreen(
                 }
             }
         }
+        Spacer(Modifier.height(10.dp))
+        LiquidGlassSegmentedControl(
+            items = filters,
+            selectedIndex = selectedFilter,
+            labelOf = { it.second },
+            onSelect = { selectedFilter = it },
+            height = 36.dp,
+            modifier = Modifier.fillMaxWidth()
+        )
         Spacer(Modifier.height(10.dp))
 
         when {
@@ -95,6 +109,9 @@ fun HistoryScreen(
             state.items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("暂无观看记录", color = c.secondaryLabel)
             }
+            filteredItems.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("该分类下暂无观看记录", color = c.secondaryLabel)
+            }
             else -> LazyColumn(
                 state = state.listState,
                 contentPadding = PaddingValues(
@@ -103,7 +120,7 @@ fun HistoryScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(state.items, key = { "${it.src}_${it.id}_${it.at}" }) { item ->
+                items(filteredItems, key = { "${it.src}_${it.id}_${it.at}" }) { item ->
                     val imgSrc = when (item.src) {
                         "hongguo" -> "hg"
                         "bili" -> "bili"
@@ -151,5 +168,30 @@ fun HistoryScreen(
                 }
             }
         }
+    }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            title = { Text("确认清空观看历史", fontWeight = FontWeight.Bold) },
+            text = { Text("清空后将移除所有平台的本地观看记录，是否继续？") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearConfirm = false
+                        scope.launch {
+                            runCatching { repo.clearHistory() }.onSuccess { state.items = emptyList() }
+                        }
+                    }
+                ) {
+                    Text("清空", color = c.systemRed, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) {
+                    Text("取消", color = c.systemBlue)
+                }
+            }
+        )
     }
 }

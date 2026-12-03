@@ -1,5 +1,7 @@
 package dev.margbug.mydouyin.ui.screens
 
+import android.app.Activity
+import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
@@ -12,15 +14,21 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBackIosNew
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -28,10 +36,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.Player
 import coil3.compose.AsyncImage
 import dev.margbug.mydouyin.core.CoreManager
@@ -67,6 +80,7 @@ fun BiliScreen(
     fun currentQueryKey() = "${state.activeTab}_${state.selectedRegionTid}_${state.selectedRankRid}"
 
     fun loadData(reset: Boolean) {
+        if (state.loading && !reset) return
         scope.launch {
             state.loading = true
             state.error = null
@@ -83,22 +97,42 @@ fun BiliScreen(
                 when (state.activeTab) {
                     BiliSubTab.RECOMMEND -> {
                         val list = repo.biliRecommend(nextPage)
-                        state.videos = if (reset) list else state.videos + list
+                        if (reset) {
+                            state.videos = list
+                        } else {
+                            val seen = state.videos.mapTo(HashSet()) { "${it.bvid}_${it.aid}" }
+                            state.videos = state.videos + list.filter { "${it.bvid}_${it.aid}" !in seen }
+                        }
                     }
                     BiliSubTab.REGION -> {
                         val res = repo.biliRegion(state.selectedRegionTid, nextPage)
-                        state.videos = if (reset) res.items else state.videos + res.items
+                        if (reset) {
+                            state.videos = res.items
+                        } else {
+                            val seen = state.videos.mapTo(HashSet()) { "${it.bvid}_${it.aid}" }
+                            state.videos = state.videos + res.items.filter { "${it.bvid}_${it.aid}" !in seen }
+                        }
                     }
                     BiliSubTab.POPULAR -> {
                         val res = repo.biliPopular(nextPage)
-                        state.videos = if (reset) res.items else state.videos + res.items
+                        if (reset) {
+                            state.videos = res.items
+                        } else {
+                            val seen = state.videos.mapTo(HashSet()) { "${it.bvid}_${it.aid}" }
+                            state.videos = state.videos + res.items.filter { "${it.bvid}_${it.aid}" !in seen }
+                        }
                     }
                     BiliSubTab.RANK -> {
                         state.videos = repo.biliRanking(state.selectedRankRid)
                     }
                     BiliSubTab.LIVE -> {
                         val res = repo.biliLiveRecommend(nextPage)
-                        state.liveRooms = if (reset) res.items else state.liveRooms + res.items
+                        if (reset) {
+                            state.liveRooms = res.items
+                        } else {
+                            val seen = state.liveRooms.mapTo(HashSet()) { it.roomId }
+                            state.liveRooms = state.liveRooms + res.items.filter { it.roomId !in seen }
+                        }
                     }
                 }
                 state.page = nextPage
@@ -109,6 +143,28 @@ fun BiliScreen(
                 }
             }.onFailure { state.error = it.message }
             state.loading = false
+        }
+    }
+
+    LaunchedEffect(state.gridState, state.videos.size, state.activeTab) {
+        if (state.activeTab != BiliSubTab.RANK && state.activeTab != BiliSubTab.LIVE && state.videos.isNotEmpty()) {
+            snapshotFlow { state.gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+                .collect { lastIdx ->
+                    if (lastIdx >= state.videos.size - 4 && !state.loading) {
+                        loadData(reset = false)
+                    }
+                }
+        }
+    }
+
+    LaunchedEffect(state.liveGridState, state.liveRooms.size, state.activeTab) {
+        if (state.activeTab == BiliSubTab.LIVE && state.liveRooms.isNotEmpty()) {
+            snapshotFlow { state.liveGridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+                .collect { lastIdx ->
+                    if (lastIdx >= state.liveRooms.size - 4 && !state.loading) {
+                        loadData(reset = false)
+                    }
+                }
         }
     }
 
@@ -224,6 +280,22 @@ fun BiliScreen(
                     items(state.liveRooms, key = { it.roomId }) { rm ->
                         BiliLiveCard(room = rm, onClick = { state.activeLiveRoom = rm })
                     }
+                    if (state.liveRooms.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                            ) {
+                                if (state.loading) {
+                                    CircularProgressIndicator(color = c.accent, modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
+                                } else {
+                                    TextButton(onClick = { loadData(false) }) {
+                                        Text("加载更多直播", color = c.systemBlue)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             } else {
                 LazyVerticalGrid(
@@ -238,13 +310,19 @@ fun BiliScreen(
                         BiliVideoCard(video = v, onClick = { onOpenVideo(v.bvid, v.cid) })
                     }
                     if (state.activeTab != BiliSubTab.RANK && state.videos.isNotEmpty()) {
-                        item {
-                            Button(
-                                onClick = { loadData(false) },
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = c.cardBackground, contentColor = c.systemBlue),
-                                modifier = Modifier.fillMaxWidth()
-                            ) { Text("加载更多") }
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                            ) {
+                                if (state.loading) {
+                                    CircularProgressIndicator(color = c.accent, modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
+                                } else {
+                                    TextButton(onClick = { loadData(false) }) {
+                                        Text("加载更多", color = c.systemBlue)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -389,13 +467,45 @@ private fun BiliLiveOverlay(
     room: BiliLiveRoom,
     onClose: () -> Unit
 ) {
-    BackHandler { onClose() }
+    val c = LocalCupertinoColors.current
+    val activity = LocalContext.current as? Activity
+    var fullscreen by remember { mutableStateOf(false) }
+    var showControls by remember { mutableStateOf(true) }
+    var isPlaying by remember(room.roomId) { mutableStateOf(true) }
     var proxyUrl by remember(room.roomId) { mutableStateOf<String?>(null) }
     var routeId by remember(room.roomId) { mutableStateOf("") }
     var err by remember(room.roomId) { mutableStateOf<String?>(null) }
+    var reloadTrigger by remember(room.roomId) { mutableIntStateOf(0) }
+
+    fun setFullscreen(enabled: Boolean) {
+        fullscreen = enabled
+        activity?.let { act ->
+            act.requestedOrientation = if (enabled) {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+            val controller = WindowCompat.getInsetsController(act.window, act.window.decorView)
+            if (enabled) {
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+                controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            } else {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
+    BackHandler {
+        if (fullscreen) setFullscreen(false) else onClose()
+    }
 
     DisposableEffect(room.roomId) {
         onDispose {
+            activity?.let { act ->
+                act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                WindowCompat.getInsetsController(act.window, act.window.decorView)
+                    .show(WindowInsetsCompat.Type.systemBars())
+            }
             val rid = routeId
             if (rid.isNotBlank()) {
                 kotlinx.coroutines.MainScope().launch { repo.releaseStream(rid) }
@@ -403,7 +513,8 @@ private fun BiliLiveOverlay(
         }
     }
 
-    LaunchedEffect(room.roomId) {
+    LaunchedEffect(room.roomId, reloadTrigger) {
+        err = null
         runCatching { repo.biliLivePlay(room.roomId) }
             .onSuccess {
                 routeId = it.routeId
@@ -412,11 +523,22 @@ private fun BiliLiveOverlay(
             .onFailure { err = it.message }
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .pointerInput(room.roomId) {
+                detectTapGestures(
+                    onTap = { showControls = !showControls },
+                    onDoubleTap = { isPlaying = !isPlaying }
+                )
+            }
+    ) {
         if (proxyUrl != null) {
             ExoVideoPlayer(
                 url = proxyUrl,
                 isActive = true,
+                isPlayingRequested = isPlaying,
                 repeatMode = Player.REPEAT_MODE_OFF,
                 mediaMeta = MediaTrackMeta(
                     id = room.roomId.toString(),
@@ -425,36 +547,80 @@ private fun BiliLiveOverlay(
                     sourceLabel = "B站直播",
                     artworkUrl = CoreManager.imageUrl("bili", room.cover).orEmpty()
                 ),
+                onIsPlayingChanged = { isPlaying = it },
                 onError = { err = it },
                 modifier = Modifier.fillMaxSize()
             )
-        } else {
+        } else if (err == null) {
             CircularProgressIndicator(color = Color.White, modifier = Modifier.align(Alignment.Center))
         }
-        SoftLightSurface(
-            shape = RoundedCornerShape(22.dp),
-            onDarkMedia = true,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 8.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+
+        if (!isPlaying && err == null) {
+            SoftLightSurface(
+                shape = CircleShape,
+                onDarkMedia = true,
+                blurRadius = 22.dp,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(64.dp)
+                    .clickable { isPlaying = true }
             ) {
-                IconButton(onClick = onClose) {
-                    Icon(Icons.Default.ArrowBackIosNew, contentDescription = "返回", tint = Color.White)
-                }
-                Column {
-                    Text(room.title, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1)
-                    Text(room.uname, color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall)
+                Icon(Icons.Default.PlayArrow, contentDescription = "播放", tint = Color.White, modifier = Modifier.size(36.dp).align(Alignment.Center))
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showControls,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.TopStart)
+        ) {
+            SoftLightSurface(
+                shape = RoundedCornerShape(22.dp),
+                onDarkMedia = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                ) {
+                    IconButton(onClick = { if (fullscreen) setFullscreen(false) else onClose() }) {
+                        Icon(Icons.Default.ArrowBackIosNew, contentDescription = "返回", tint = Color.White)
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(room.title, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(room.uname, color = Color.White.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                    }
+                    IconButton(onClick = { setFullscreen(!fullscreen) }) {
+                        Icon(
+                            imageVector = if (fullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                            contentDescription = "横屏切换",
+                            tint = Color.White
+                        )
+                    }
                 }
             }
         }
+
         if (err != null) {
-            Text(err ?: "", color = Color(0xFFFF6961), modifier = Modifier.align(Alignment.Center).padding(24.dp))
+            SoftLightSurface(
+                shape = RoundedCornerShape(16.dp),
+                onDarkMedia = true,
+                modifier = Modifier.align(Alignment.Center).padding(24.dp)
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(16.dp)) {
+                    Text(err ?: "", color = Color(0xFFFF6961), style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = { reloadTrigger++ },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = c.accent)
+                    ) { Text("重试") }
+                }
+            }
         }
     }
 }

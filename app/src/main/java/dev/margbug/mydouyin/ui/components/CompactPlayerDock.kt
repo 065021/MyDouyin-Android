@@ -77,7 +77,13 @@ fun CompactPlayerDock(
 
     Column(
         verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = modifier.fillMaxWidth()
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
     ) {
         AnimatedVisibility(
             visible = menuExpanded && menuActions.isNotEmpty(),

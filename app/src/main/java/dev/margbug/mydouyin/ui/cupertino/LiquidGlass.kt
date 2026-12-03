@@ -2,6 +2,7 @@ package dev.margbug.mydouyin.ui.cupertino
 
 import android.graphics.RuntimeShader
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -605,6 +606,7 @@ fun SoftLightOptionOverlay(
     onSelect: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
+    BackHandler(onBack = onDismiss)
     val c = LocalCupertinoColors.current
     Box(
         contentAlignment = Alignment.Center,
