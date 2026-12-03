@@ -169,7 +169,6 @@ fun HongguoPlayerScreen(
                     VerticalPager(
                         state = pagerState,
                         beyondViewportPageCount = 1,
-                        userScrollEnabled = !widescreenMode,
                         modifier = Modifier.fillMaxSize()
                     ) { page ->
                         val ep = eps[page]

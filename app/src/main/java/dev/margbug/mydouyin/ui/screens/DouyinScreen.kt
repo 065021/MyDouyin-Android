@@ -375,92 +375,8 @@ private fun DouyinFeedPager(
     val safeInitPage = state.feedPageIndex.coerceIn(0, (videos.size - 1).coerceAtLeast(0))
     val pagerState = rememberPagerState(initialPage = safeInitPage, pageCount = { videos.size })
     val scope = rememberCoroutineScope()
-    var widescreenLocked by remember { mutableStateOf(false) }
-
-    LaunchedEffect(pagerState.currentPage, videos.size) {
-        state.feedPageIndex = pagerState.currentPage
-        if (pagerState.currentPage >= videos.size - 2) {
-            onNeedMore()
-        }
-    }
-
-    LaunchedEffect(state.feedPageIndex) {
-        if (state.feedPageIndex != pagerState.currentPage && state.feedPageIndex in videos.indices) {
-            pagerState.scrollToPage(state.feedPageIndex)
-        }
-    }
-
-    VerticalPager(
-        state = pagerState,
-        beyondViewportPageCount = 1,
-        userScrollEnabled = !widescreenLocked,
-        modifier = Modifier.fillMaxSize().background(Color.Black)
-    ) { page ->
-        val vid = videos[page]
-        DouyinVideoPage(
-            repo = repo,
-            settings = settings,
-            video = vid,
-            isActive = isScreenActive && pagerState.currentPage == page,
-            hasFloatingBottomBar = true,
-            savedPositionMs = state.savedPositions[vid.id] ?: 0L,
-            onSavePosition = { ms -> state.savedPositions[vid.id] = ms },
-            onSkipNext = if (page < videos.lastIndex) {
-                { scope.launch { pagerState.animateScrollToPage(page + 1) } }
-            } else null,
-            onSkipPrevious = if (page > 0) {
-                { scope.launch { pagerState.animateScrollToPage(page - 1) } }
-            } else null,
-            onWidescreenChange = { ws ->
-                widescreenLocked = ws
-                onWidescreenChange(ws)
-            }
-        )
-    }
-}
-
-@Composable
-private fun DouyinVideoPage(
-    repo: CoreRepository,
-    settings: AppSettings,
-    video: DyVideo,
-    isActive: Boolean,
-    hasFloatingBottomBar: Boolean = false,
-    savedPositionMs: Long = 0L,
-    onSavePosition: (Long) -> Unit = {},
-    onSkipNext: (() -> Unit)? = null,
-    onSkipPrevious: (() -> Unit)? = null,
-    onWidescreenChange: (Boolean) -> Unit = {}
-) {
-    val c = LocalCupertinoColors.current
-    val context = LocalContext.current
-    val activity = context as? Activity
-    val haptic = LocalHapticFeedback.current
-    val clock = remember(video.id) { PlaybackClock() }
-    var proxyUrl by remember(video.id) { mutableStateOf<String?>(null) }
-    var routeId by remember(video.id) { mutableStateOf("") }
-    var isPlaying by remember(video.id) { mutableStateOf(true) }
-    var speed by remember { mutableFloatStateOf(settings.defaultSpeed) }
-    var longPressBoosting by remember(video.id) { mutableStateOf(false) }
-    var showSpeedPicker by remember(video.id) { mutableStateOf(false) }
-    var showDanmaku by remember { mutableStateOf(settings.danmakuEnabled) }
-    var danmakuList by remember(video.id) { mutableStateOf<List<DanmakuItem>>(emptyList()) }
-    var posMs by remember(video.id) { mutableLongStateOf(savedPositionMs) }
-    val initialResumeMs = remember(video.id) { savedPositionMs }
-    var durMs by remember(video.id) { mutableLongStateOf(video.durationMs) }
-    var seekToMs by remember(video.id) { mutableStateOf<Long?>(null) }
-    var videoWidth by remember(video.id) { mutableIntStateOf(video.width) }
-    var videoHeight by remember(video.id) { mutableIntStateOf(video.height) }
-    var widescreenMode by remember(video.id) { mutableStateOf(false) }
-    var showControls by remember(video.id) { mutableStateOf(true) }
-    var menuExpanded by remember(video.id) { mutableStateOf(false) }
-    var showComments by remember(video.id) { mutableStateOf(false) }
-    var playError by remember(video.id) { mutableStateOf<String?>(null) }
-    var localLiked by remember(video.id) { mutableStateOf(false) }
-
-    val boostSpeed = if (speed >= 2.0f) 3.0f else 2.0f
-    val effectiveSpeed = if (longPressBoosting) boostSpeed else speed
-    val isWidescreenVideo = videoWidth > 0 && videoHeight > 0 && (videoWidth.toFloat() / videoHeight.toFloat()) > 1.15f
+    val activity = LocalContext.current as? Activity
+    var widescreenMode by remember { mutableStateOf(false) }
 
     fun setWidescreen(enabled: Boolean) {
         widescreenMode = enabled
@@ -485,6 +401,132 @@ private fun DouyinVideoPage(
         setWidescreen(false)
     }
 
+    DisposableEffect(Unit) {
+        onDispose {
+            if (widescreenMode) {
+                onWidescreenChange(false)
+                activity?.let { act ->
+                    act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    WindowCompat.getInsetsController(act.window, act.window.decorView)
+                        .show(WindowInsetsCompat.Type.systemBars())
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(pagerState.currentPage, videos.size) {
+        state.feedPageIndex = pagerState.currentPage
+        if (pagerState.currentPage >= videos.size - 2) {
+            onNeedMore()
+        }
+    }
+
+    LaunchedEffect(state.feedPageIndex) {
+        if (state.feedPageIndex != pagerState.currentPage && state.feedPageIndex in videos.indices) {
+            pagerState.scrollToPage(state.feedPageIndex)
+        }
+    }
+
+    VerticalPager(
+        state = pagerState,
+        beyondViewportPageCount = 1,
+        modifier = Modifier.fillMaxSize().background(Color.Black)
+    ) { page ->
+        val vid = videos[page]
+        DouyinVideoPage(
+            repo = repo,
+            settings = settings,
+            video = vid,
+            isActive = isScreenActive && pagerState.currentPage == page,
+            hasFloatingBottomBar = true,
+            savedPositionMs = state.savedPositions[vid.id] ?: 0L,
+            onSavePosition = { ms -> state.savedPositions[vid.id] = ms },
+            onSkipNext = if (page < videos.lastIndex) {
+                { scope.launch { pagerState.animateScrollToPage(page + 1) } }
+            } else null,
+            onSkipPrevious = if (page > 0) {
+                { scope.launch { pagerState.animateScrollToPage(page - 1) } }
+            } else null,
+            externalWidescreenMode = widescreenMode,
+            onExternalSetWidescreen = { setWidescreen(it) }
+        )
+    }
+}
+
+@Composable
+private fun DouyinVideoPage(
+    repo: CoreRepository,
+    settings: AppSettings,
+    video: DyVideo,
+    isActive: Boolean,
+    hasFloatingBottomBar: Boolean = false,
+    savedPositionMs: Long = 0L,
+    onSavePosition: (Long) -> Unit = {},
+    onSkipNext: (() -> Unit)? = null,
+    onSkipPrevious: (() -> Unit)? = null,
+    onWidescreenChange: (Boolean) -> Unit = {},
+    externalWidescreenMode: Boolean? = null,
+    onExternalSetWidescreen: ((Boolean) -> Unit)? = null
+) {
+    val c = LocalCupertinoColors.current
+    val context = LocalContext.current
+    val activity = context as? Activity
+    val haptic = LocalHapticFeedback.current
+    val clock = remember(video.id) { PlaybackClock() }
+    var proxyUrl by remember(video.id) { mutableStateOf<String?>(null) }
+    var routeId by remember(video.id) { mutableStateOf("") }
+    var isPlaying by remember(video.id) { mutableStateOf(true) }
+    var speed by remember { mutableFloatStateOf(settings.defaultSpeed) }
+    var longPressBoosting by remember(video.id) { mutableStateOf(false) }
+    var showSpeedPicker by remember(video.id) { mutableStateOf(false) }
+    var showDanmaku by remember { mutableStateOf(settings.danmakuEnabled) }
+    var danmakuList by remember(video.id) { mutableStateOf<List<DanmakuItem>>(emptyList()) }
+    var posMs by remember(video.id) { mutableLongStateOf(savedPositionMs) }
+    val initialResumeMs = remember(video.id) { savedPositionMs }
+    var durMs by remember(video.id) { mutableLongStateOf(video.durationMs) }
+    var seekToMs by remember(video.id) { mutableStateOf<Long?>(null) }
+    var videoWidth by remember(video.id) { mutableIntStateOf(video.width) }
+    var videoHeight by remember(video.id) { mutableIntStateOf(video.height) }
+    val isManagedWidescreen = externalWidescreenMode != null && onExternalSetWidescreen != null
+    var localWidescreenMode by remember(video.id) { mutableStateOf(false) }
+    val widescreenMode = externalWidescreenMode ?: localWidescreenMode
+    var showControls by remember(video.id) { mutableStateOf(true) }
+    var menuExpanded by remember(video.id) { mutableStateOf(false) }
+    var showComments by remember(video.id) { mutableStateOf(false) }
+    var playError by remember(video.id) { mutableStateOf<String?>(null) }
+    var localLiked by remember(video.id) { mutableStateOf(false) }
+
+    val boostSpeed = if (speed >= 2.0f) 3.0f else 2.0f
+    val effectiveSpeed = if (longPressBoosting) boostSpeed else speed
+    val isWidescreenVideo = videoWidth > 0 && videoHeight > 0 && (videoWidth.toFloat() / videoHeight.toFloat()) > 1.15f
+
+    fun setWidescreen(enabled: Boolean) {
+        if (isManagedWidescreen) {
+            onExternalSetWidescreen?.invoke(enabled)
+            return
+        }
+        localWidescreenMode = enabled
+        onWidescreenChange(enabled)
+        activity?.let { act ->
+            act.requestedOrientation = if (enabled) {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+            val controller = WindowCompat.getInsetsController(act.window, act.window.decorView)
+            if (enabled) {
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+                controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            } else {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
+    BackHandler(enabled = !isManagedWidescreen && localWidescreenMode) {
+        setWidescreen(false)
+    }
+
     LaunchedEffect(showComments) {
         if (showComments) {
             DouyinWebBridge.warm(context)
@@ -493,7 +535,7 @@ private fun DouyinVideoPage(
 
     DisposableEffect(video.id) {
         onDispose {
-            if (widescreenMode) {
+            if (!isManagedWidescreen && localWidescreenMode) {
                 onWidescreenChange(false)
                 activity?.let { act ->
                     act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -788,7 +830,7 @@ private fun DouyinVideoPage(
                         .padding(start = 14.dp, end = 14.dp, bottom = bottomDockClearance, top = 36.dp)
                 ) {
                     if (!widescreenMode) {
-                        if (isWidescreenVideo && !video.isAlbum) {
+                        if ((isWidescreenVideo || widescreenMode) && !video.isAlbum) {
                             SoftLightSurface(
                                 shape = CircleShape,
                                 onDarkMedia = true,
@@ -885,7 +927,7 @@ private fun DouyinVideoPage(
                                 )
                             )
                         }
-                        if (isWidescreenVideo && !video.isAlbum) {
+                        if ((isWidescreenVideo || widescreenMode) && !video.isAlbum) {
                             add(
                                 DockMenuAction(
                                     label = if (widescreenMode) "竖屏" else "全屏",
