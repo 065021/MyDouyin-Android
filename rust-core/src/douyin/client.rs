@@ -1140,7 +1140,7 @@ fn parse_live_room(rm: &Value, on_air: bool) -> Option<DyVideo> {
         .and_then(|v| v.as_object());
 
     let mut variants: Vec<ParsedLiveVariant> = Vec::new();
-    let mut extract_sdk_variant = |name: String, key: &str, level: i32, entry: &Value| {
+    fn build_sdk_variant(name: String, key: &str, level: i32, entry: &Value) -> Option<ParsedLiveVariant> {
         let main = entry.get("main").unwrap_or(&Value::Null);
         let backup = entry.get("backup").unwrap_or(&Value::Null);
         let main_hls = https_url(&str_field(main, "hls"));
@@ -1152,16 +1152,16 @@ fn parse_live_room(rm: &Value, on_air: bool) -> Option<DyVideo> {
         } else if !backup_hls.is_empty() {
             (backup_hls, backup_h264)
         } else {
-            return;
+            return None;
         };
-        variants.push(ParsedLiveVariant {
+        Some(ParsedLiveVariant {
             name,
             sdk_key: key.to_string(),
             hls: chosen_hls,
             h264: is_h264,
             level,
-        });
-    };
+        })
+    }
 
     if let (Some(q_arr), Some(data_map)) = (
         stream
@@ -1182,7 +1182,9 @@ fn parse_live_room(rm: &Value, on_air: bool) -> Option<DyVideo> {
                     raw_name
                 };
                 let level = q.get("level").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-                extract_sdk_variant(name, &sdk_key, level, entry);
+                if let Some(v) = build_sdk_variant(name, &sdk_key, level, entry) {
+                    variants.push(v);
+                }
             }
         }
     }
@@ -1194,7 +1196,9 @@ fn parse_live_room(rm: &Value, on_air: bool) -> Option<DyVideo> {
                     continue;
                 }
                 let name = live_map_name(sdk_key, res_names);
-                extract_sdk_variant(name, sdk_key, live_key_rank(sdk_key), entry);
+                if let Some(v) = build_sdk_variant(name, sdk_key, live_key_rank(sdk_key), entry) {
+                    variants.push(v);
+                }
             }
         }
     }
